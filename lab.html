@@ -23,7 +23,7 @@
   <section class="pane code-pane" aria-labelledby="code-h">
     <h2 id="code-h">Code <small>edit it, the run updates by itself</small></h2>
     <div class="editor">
-      <pre id="gutter" class="gutter" aria-hidden="true"></pre>
+      <div id="gutter" class="gutter" role="group" aria-label="Line numbers: click one to set or remove a breakpoint"></div>
       <div class="code-wrap">
         <div id="hl" class="hl" aria-hidden="true"></div>
         <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="JavaScript code to dry run"></textarea>
@@ -36,12 +36,22 @@
       <button id="play" class="btn icon play" aria-label="Play">&#9654;</button>
       <button id="next" class="btn icon" aria-label="Next step">&#8250;</button>
       <button id="last" class="btn icon" aria-label="Last step">&#187;</button>
-      <label class="speed">Speed <input id="speed" type="range" min="0.25" max="2" step="0.25" value="1"> <output id="speed-out" for="speed">1&#215;</output></label>
+      <label class="speed"><b>Speed</b> <small>slow</small> <input id="speed" type="range" min="0.25" max="2" step="0.25" value="1"> <small>fast</small> <output id="speed-out" for="speed">1&#215;</output></label>
     </div>
     <div class="timeline">
       <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Jump to step">
       <output id="count">Step 0 / 0</output>
     </div>
+    <div class="debugger" role="group" aria-label="Debugger">
+      <span class="dbg-label">Debugger</span>
+      <button id="d-resume" class="btn dbg" title="Resume: jump to the next breakpoint (F8)">&#9654;&#10074; Resume</button>
+      <button id="d-over" class="btn dbg" title="Step over: next line in this function, function calls run without stopping (F10)">&#8631; Step over</button>
+      <button id="d-into" class="btn dbg" title="Step into: one step, going inside function calls (F11)">&#8595; Step into</button>
+      <button id="d-out" class="btn dbg" title="Step out: finish this function and go back to its caller (Shift+F11)">&#8593; Step out</button>
+      <button id="d-clear" class="btn dbg ghost-dark" title="Remove all breakpoints">Clear breakpoints</button>
+    </div>
+    <p class="dbg-hint">Click a line number to set a breakpoint. Play and Resume stop there, like DevTools.</p>
+    <p id="dbg-status" class="dbg-status" role="status" hidden></p>
     <p id="note" class="note" aria-live="polite"></p>
   </section>
 

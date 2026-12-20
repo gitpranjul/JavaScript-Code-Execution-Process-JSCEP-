@@ -4,7 +4,7 @@
 const { trace } = window.JSCEPDryRun;
 const $ = id => document.getElementById(id);
 const el = Object.fromEntries(['code', 'gutter', 'hl', 'note', 'count', 'scrub', 'stack', 'webapis', 'micro', 'tasks',
-  'console', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
+  'console', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
 const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -79,6 +79,7 @@ let later = 'never reached';` },
 ];
 
 let steps = [], at = 0, playing = 0, typing = 0;
+const breakpoints = new Set();
 
 // Small DOM builder: text always goes in through textContent, never as markup.
 function h(tag, cls, ...kids) {
@@ -89,10 +90,32 @@ function h(tag, cls, ...kids) {
 }
 
 // ---- editor
+// Line numbers are buttons: a click sets or removes a breakpoint, as in DevTools.
 function gutter() {
   const n = el.code.value.split('\n').length;
-  el.gutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n');
+  for (const b of breakpoints) if (b > n) breakpoints.delete(b);
+  el.gutter.replaceChildren(...Array.from({ length: n }, (_, i) => {
+    const b = h('button', 'ln', String(i + 1));
+    b.type = 'button';
+    b.dataset.line = i + 1;
+    markBreakpoint(b);
+    return b;
+  }));
 }
+function markBreakpoint(b) {
+  const on = breakpoints.has(+b.dataset.line);
+  b.classList.toggle('bp', on);
+  b.setAttribute('aria-pressed', on);
+  b.setAttribute('aria-label', `Line ${b.dataset.line}: ${on ? 'remove' : 'set'} breakpoint`);
+}
+el.gutter.addEventListener('click', e => {
+  const b = e.target.closest('.ln');
+  if (!b) return;
+  const line = +b.dataset.line;
+  if (!breakpoints.delete(line)) breakpoints.add(line);
+  markBreakpoint(b);
+  if (steps.length) show(at);
+});
 function placeHighlight(line, isError) {
   el.hl.hidden = !line;
   el.hl.classList.toggle('err', !!isError);
@@ -240,7 +263,30 @@ function show(i) {
 
   el.first.disabled = el.prev.disabled = at === 0;
   el.next.disabled = el.last.disabled = at === steps.length - 1;
+  for (const b of ['d-resume', 'd-over', 'd-into', 'd-out']) el[b].disabled = at === steps.length - 1;
+  el['d-clear'].disabled = !breakpoints.size;
+  el['dbg-status'].hidden = !hits(at);
+  el['dbg-status'].textContent = `\u23F8 Paused on breakpoint, line ${s.line}`;
 }
+
+// ---- debugger: the whole run is already traced, so each command just finds the next step to show.
+// A step hits a breakpoint when execution arrives on that line: from another line, or in another call.
+function hits(j) {
+  const s = steps[j], p = steps[j - 1];
+  return !!s && breakpoints.has(s.line) && s.phase !== 'done' && (!p || p.line !== s.line || p.stack.length !== s.stack.length);
+}
+const depth = j => steps[j].stack.filter(f => f.scopes.length).length;
+function seek(stopAt) {
+  stop();
+  let j = at + 1;
+  while (j < steps.length - 1 && !stopAt(j)) j++;
+  show(j);
+}
+el['d-resume'].onclick = () => seek(hits);
+el['d-into'].onclick = () => { stop(); show(at + 1); };
+el['d-over'].onclick = () => { const d = depth(at); seek(j => depth(j) <= d || hits(j)); };
+el['d-out'].onclick = () => { const d = depth(at); seek(j => depth(j) < d || hits(j)); };
+el['d-clear'].onclick = () => { breakpoints.clear(); gutter(); show(at); };
 
 // ---- playback
 // At 1x each step stays long enough for a beginner to read its note (about 200 words a minute).
@@ -257,6 +303,7 @@ function stop() { clearTimeout(playing); playing = 0; setPlayButton(false); }
 function tick() {
   if (at >= steps.length - 1) return stop();
   show(at + 1);
+  if (hits(at)) return stop(); // Play pauses on a breakpoint, like DevTools
   playing = setTimeout(tick, delay());
 }
 function play() {
@@ -271,7 +318,9 @@ el.prev.onclick = () => { stop(); show(at - 1); };
 el.next.onclick = () => { stop(); show(at + 1); };
 el.last.onclick = () => { stop(); show(steps.length - 1); };
 el.scrub.oninput = () => { stop(); show(+el.scrub.value); };
-addEventListener('keydown', e => {
+addEventListener('keydown', e => { // DevTools keys work everywhere, even in the editor
+  const dbgKey = { F8: 'd-resume', F10: 'd-over', F11: e.shiftKey ? 'd-out' : 'd-into' }[e.key];
+  if (dbgKey) { e.preventDefault(); if (!el[dbgKey].disabled) el[dbgKey].onclick(); return; }
   if (e.target === el.code || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
   const act = { ArrowRight: el.next.onclick, ArrowLeft: el.prev.onclick, Home: el.first.onclick, End: el.last.onclick, ' ': play }[e.key];
   if (act) { e.preventDefault(); act(); }

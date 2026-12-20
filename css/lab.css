@@ -37,7 +37,12 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4
 /* ---- editor: a textarea over a line highlight, with a line-number gutter */
 .editor { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #0d1b2a; height: min(46vh, 420px); }
 .gutter, #code { font: 14px/var(--lh) var(--mono); padding: 10px 0; margin: 0; }
-.gutter { color: #6c8aa8; text-align: right; padding-right: 8px; padding-left: 8px; min-width: 38px; overflow: hidden; user-select: none; background: #0a1622; }
+.gutter { color: #6c8aa8; min-width: 46px; overflow: hidden; user-select: none; background: #0a1622; }
+/* line numbers double as breakpoint toggles; a set breakpoint is a blue tag, as in Chrome DevTools */
+.gutter .ln { display: block; width: 100%; height: var(--lh); padding: 0 10px 0 6px; border: 0; background: none; color: inherit; font: inherit; text-align: right; cursor: pointer; }
+.gutter .ln:hover { color: #e6edf3; background: #ffffff14; }
+.gutter .ln.bp { color: #fff; background: #1a73e8; clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%); }
+.gutter .ln:focus-visible { outline-offset: -3px; }
 .code-wrap { position: relative; flex: 1; min-width: 0; }
 #code { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; border: 0; outline: 0; padding-left: 10px; padding-right: 10px;
   background: transparent; color: #e6edf3; caret-color: var(--amber); white-space: pre; overflow: auto; tab-size: 2; }
@@ -46,7 +51,18 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4
 .error { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: #fdecea; color: var(--err); font-weight: 600; }
 
 .controls { display: flex; align-items: center; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
-.speed { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.speed { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 10px; background: #eef3f8; color: var(--ink); font-size: 14px; }
+.speed small { color: var(--muted); font-size: 12px; }
+.speed input { width: 120px; accent-color: var(--navy); }
+
+/* ---- debugger toolbar */
+.debugger { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 10px; padding: 8px; border-radius: 10px; background: #0d1b2a; }
+.dbg-label { color: #99ccff; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; margin-right: 4px; }
+.btn.dbg { height: 36px; padding: 0 10px; font-size: 13px; background: #1a73e8; }
+.btn.dbg:hover { background: #1557b0; }
+.btn.dbg.ghost-dark { margin-left: auto; background: transparent; border: 1px solid #ffffff44; }
+.dbg-hint { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.dbg-status { margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; background: #fff3c4; color: #5c4400; font-weight: 700; font-size: 13px; }
 .timeline { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .timeline input { flex: 1; accent-color: var(--navy); }
 #speed-out { min-width: 3.4em; font: 600 13px var(--mono); color: var(--ink); }
