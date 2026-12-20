@@ -1,7 +1,7 @@
-// Run with: node --test test/interpreter.test.js
+// Run with: npm test (from packages/dry-run)
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { trace } = require('../js/interpreter.js');
+const { trace } = require('../dry-run.js');
 
 const out = src => { const r = trace(src); assert.equal(r.error, null, r.error && r.error.message); return r.steps.at(-1).console; };
 

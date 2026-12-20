@@ -1,0 +1,94 @@
+# jscep-dry-run
+
+Step-by-step JavaScript execution tracer for teaching. Give it a small program; it returns every step with the
+call stack, execution contexts and scopes (including the TDZ), console output, Web APIs timers, the microtask
+and task queues, and what the event loop did. Zero dependencies, about 40 KB, works in Node and the browser.
+
+The code is **interpreted by the tracer itself**, never handed to `eval` or the page, so it is safe to run
+code typed by learners.
+
+Live demo: [JSCEP Dry Run Lab](https://gitpranjul.github.io/JavaScript-Code-Execution-Process-JSCEP-/lab.html)
+
+## Install
+
+```sh
+npm install jscep-dry-run
+```
+
+## Use
+
+```js
+import { trace } from 'jscep-dry-run';            // or: const { trace } = require('jscep-dry-run');
+
+const { steps, error } = trace(`
+console.log('A');
+setTimeout(() => console.log('B'), 0);
+Promise.resolve().then(() => console.log('C'));
+console.log('D');
+`);
+
+steps.at(-1).console;   // ['A', 'D', 'C', 'B']
+error;                  // null
+```
+
+In a page without a bundler:
+
+```html
+<script src="https://unpkg.com/jscep-dry-run"></script>
+<script>
+  const { steps } = JSCEPDryRun.trace('let x = 1; x++;');
+</script>
+```
+
+## API
+
+### `trace(source, { maxSteps = 2000 }) → { steps, error }`
+
+Never throws for a problem in `source`. On a syntax error, an unsupported feature or a runtime error
+(TDZ access, assignment to a const, too many steps, too deep recursion) it returns the steps so far and
+`error: { message, line }`.
+
+Each step:
+
+| Field | Meaning |
+|---|---|
+| `line` | 1-based source line the step is about (0 when none) |
+| `note` | plain-English explanation, e.g. `addNum #1 returns 15 and is popped.` |
+| `phase` | `sync`, `micro`, `task`, `done` or `error` |
+| `loop` | `null`, or what the event loop did: `micro`, `timer`, `task`, `idle` |
+| `clock` | virtual time in ms (timers advance it; nothing really waits) |
+| `changed` | names of variables in the top frame that changed |
+| `stack` | frames, bottom (Global) first: `{ key, name, scopes: [{ label, vars: [{ name, kind, tdz, value }] }] }` |
+| `console` | every line printed so far |
+| `webapis` | pending timers `{ key, label, due }` |
+| `micro`, `tasks` | queued callbacks `{ key, label }` |
+
+`key` values stay the same while an item lives, so a UI can animate items entering and leaving.
+TypeScript types ship in `index.d.ts`.
+
+`parse(source)` and `tokenize(source)` are exported too, for tools that want the syntax tree.
+
+## What it runs
+
+Supported: `let`/`const`/`var`, hoisting and the TDZ, function declarations and expressions, arrow
+functions, closures, recursion, `if`/`else`, `for`, `for…of`, `while`, `break`/`continue`, arrays and
+their common methods (`push`, `pop`, `map`, `filter`, `reduce`, `forEach`, …), objects, template
+literals, `console.log`, `setTimeout`, `queueMicrotask`, `Promise` (`new`, `resolve`, `reject`, `then`,
+`catch`).
+
+Not yet supported (stops with a clear error): `async`/`await`, `class`, `try`/`throw`, `switch`,
+destructuring, spread, `this`, modules.
+
+It is a teaching tool, not a spec-complete engine: it models the parts a learner needs to see, with
+honest errors for the rest.
+
+## Develop
+
+```sh
+npm test            # node:test, no install needed
+npm run typecheck   # needs TypeScript
+```
+
+## License
+
+MIT

@@ -1,4 +1,4 @@
-/* JSCEP dry-run interpreter.
+/* jscep-dry-run: step-by-step JavaScript execution tracer (MIT).
    Runs a small subset of JavaScript in a sandbox of its own (the user's code is never handed to the browser to run)
    and records a snapshot after every step: call stack, scopes, console, Web APIs, microtask and task queues.
    Supported: let/const/var, hoisting and TDZ, functions, arrows, closures, if/for/for-of/while, arrays, objects,

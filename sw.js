@@ -1,10 +1,10 @@
 /* JSCEP service worker: keeps the app working offline.
    Pages: network first (so updates show), cached copy when offline. Other files: cached copy, refreshed in the
    background. Bump VERSION when you add or rename a file in FILES. */
-const VERSION = 'jscep-v1';
+const VERSION = 'jscep-v2';
 const FILES = [
   './', 'index.html', 'lab.html', 'manifest.webmanifest',
-  'css/lab.css', 'js/interpreter.js', 'js/lab.js', 'js/pwa.js', 'js/viewer-extras.js',
+  'css/lab.css', 'packages/dry-run/dry-run.js', 'js/lab.js', 'js/pwa.js', 'js/viewer-extras.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

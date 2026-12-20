@@ -1,0 +1,52 @@
+{
+  "name": "jscep-dry-run",
+  "version": "0.1.0",
+  "description": "Step-by-step JavaScript execution tracer for teaching: call stack, execution contexts, TDZ, closures, Web APIs, microtask and task queues, event loop. Zero dependencies.",
+  "keywords": [
+    "javascript",
+    "dry-run",
+    "visualizer",
+    "event-loop",
+    "call-stack",
+    "execution-context",
+    "interpreter",
+    "education",
+    "tdz",
+    "hoisting"
+  ],
+  "license": "MIT",
+  "author": "Pranjul Mishra (https://github.com/gitpranjul)",
+  "homepage": "https://gitpranjul.github.io/JavaScript-Code-Execution-Process-JSCEP-/lab.html",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gitpranjul/JavaScript-Code-Execution-Process-JSCEP-.git",
+    "directory": "packages/dry-run"
+  },
+  "bugs": "https://github.com/gitpranjul/JavaScript-Code-Execution-Process-JSCEP-/issues",
+  "main": "./dry-run.js",
+  "module": "./index.mjs",
+  "types": "./index.d.ts",
+  "unpkg": "./dry-run.js",
+  "jsdelivr": "./dry-run.js",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs",
+      "require": "./dry-run.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dry-run.js",
+    "index.mjs",
+    "index.d.ts"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/dry-run.test.js test/esm.test.mjs",
+    "typecheck": "tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 test/types-check.ts"
+  }
+}
