@@ -1,11 +1,11 @@
 /* Dry Run Lab UI: traces the editor's code with JSCEPDryRun and animates each recorded step. */
 (() => {
 'use strict';
-const { trace } = window.JSCEPDryRun;
+const { trace, compileTs } = window.JSCEPDryRun;
 const $ = id => document.getElementById(id);
 const el = Object.fromEntries(['code', 'gutter', 'hl', 'note', 'count', 'scrub', 'stack', 'webapis', 'micro', 'tasks',
-  'console', 'heap', 'shapes', 'gc-banner', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
-const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code';
+  'console', 'ts', 'compiled', 'js-out', 'erased-sum', 'heap', 'shapes', 'gc-banner', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
+const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code', TS_STORE = 'jscep-lab-ts';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 const SAMPLES = [
@@ -84,6 +84,26 @@ function temp() {
 temp();
 temp();                      // leaves garbage behind: GC runs
 console.log(a.x + b.x);` },
+  { name: 'TypeScript \u2192 JavaScript', ts: true, code: `// TypeScript = JavaScript + types.
+// tsc erases the types; V8 only runs the JavaScript.
+interface Point {
+  x: number;
+  y: number;
+}
+
+type Id = string | number;
+
+function distance(a: Point, b: Point): number {
+  const dx: number = b.x - a.x;
+  const dy: number = b.y - a.y;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+const start: Point = { x: 0, y: 0 };
+const end = { x: 3, y: 4 } as Point;
+const id: Id = 42;
+
+console.log(distance(start, end), id);` },
   { name: 'Hoisting and the TDZ', code: `console.log(typeof greet);
 console.log(hoisted);
 
@@ -167,6 +187,11 @@ el.code.addEventListener('keydown', e => { // Tab indents instead of leaving the
 // ---- samples
 SAMPLES.forEach((s, i) => el.sample.add(new Option(s.name, i)));
 el.sample.add(new Option('Your code', 'own'));
+// JavaScript mode rejects type syntax; if the code reads as TypeScript, say so (TS is a superset of JS, not the reverse).
+function tsHint() {
+  if (el.ts.checked) return '';
+  try { return compileTs(el.code.value).erased.length ? '. This looks like TypeScript: switch on "TypeScript" so tsc erases the types first.' : ''; } catch { return ''; }
+}
 function syncSampleName() {
   const i = SAMPLES.findIndex(s => s.code === el.code.value);
   el.sample.value = i < 0 ? 'own' : String(i);
@@ -174,19 +199,36 @@ function syncSampleName() {
 el.sample.addEventListener('change', () => {
   if (el.sample.value === 'own') return;
   el.code.value = SAMPLES[+el.sample.value].code;
+  el.ts.checked = !!SAMPLES[+el.sample.value].ts;
   localStorage.setItem(STORE, el.code.value);
+  localStorage.setItem(TS_STORE, el.ts.checked ? '1' : '');
   gutter(); retrace();
 });
+el.ts.addEventListener('change', () => { localStorage.setItem(TS_STORE, el.ts.checked ? '1' : ''); retrace(); });
+
+// TypeScript mode: show the JavaScript that tsc's type erasure leaves, line for line.
+function showCompiled() {
+  el.compiled.hidden = !el.ts.checked;
+  if (!el.ts.checked) return;
+  let out;
+  try { out = compileTs(el.code.value); } catch { el.compiled.hidden = true; return; }
+  el['js-out'].replaceChildren(...out.js.split('\n').map(text => h('li', '', text || '\u00A0')));
+  const n = out.erased.length;
+  el['erased-sum'].textContent = n
+    ? `Erased ${n} piece${n === 1 ? '' : 's'} of type information: ${[...new Set(out.erased.map(e => e.kind))].join(', ')}. Nothing here is type-checked.`
+    : 'No types to erase: this is already plain JavaScript, which is also valid TypeScript.';
+}
 
 // ---- tracing and rendering
 function retrace() {
   stop();
   let r;
-  try { r = trace(el.code.value); } catch (e) { r = { steps: [], error: { message: `Internal error in the dry run: ${e.message}`, line: 0 } }; }
+  showCompiled();
+  try { r = trace(el.code.value, { ts: el.ts.checked }); } catch (e) { r = { steps: [], error: { message: `Internal error in the dry run: ${e.message}`, line: 0 } }; }
   steps = r.steps;
   findPausePoints();
   el.error.hidden = !r.error;
-  if (r.error) el.error.textContent = r.error.line ? `Line ${r.error.line}: ${r.error.message}` : r.error.message;
+  if (r.error) el.error.textContent = (r.error.line ? `Line ${r.error.line}: ${r.error.message}` : r.error.message) + tsHint();
   el.scrub.max = Math.max(steps.length - 1, 0);
   show(0);
 }
@@ -222,6 +264,7 @@ function renderList(box, items, keyOf, sig, fill) {
 const textList = (box, items, keyOf, text) => renderList(box, items, keyOf, text, it => [text(it)]);
 
 const LOOP_TEXT = {
+  compile: 'Compile time: nothing runs yet, so the event loop has not started.',
   sync: 'Running synchronous code. The event loop waits until the call stack is empty.',
   micro: 'Microtask checkpoint: every microtask runs before the next task.',
   timer: 'A timer finished: its callback joins the Task Queue.',
@@ -293,6 +336,9 @@ function show(i) {
   el.note.textContent = s.note;
   el.note.className = `note ${s.loop === 'micro' ? 'micro' : s.loop === 'task' || s.loop === 'timer' ? 'task' : s.phase}`;
   placeHighlight(s.line, s.phase === 'error');
+  [...el['js-out'].children].forEach((li, n) => li.classList.toggle('cur', n + 1 === s.line));
+  const cur = el['js-out'].children[s.line - 1];
+  if (cur && !el.compiled.hidden) el['js-out'].scrollTop = cur.offsetTop - el['js-out'].clientHeight / 3;
 
   const before = new Set((steps[at - 1]?.stack || []).map(f => f.key));
   const stageOf = f => (before.has(f.key) ? 2 : 1);
@@ -316,7 +362,7 @@ function show(i) {
   textList(el.tasks, s.tasks, t => t.key, t => t.label);
   textList(el.console, s.console.map((text, n) => ({ text, n })), c => `c${c.n}`, c => c.text);
 
-  const mode = s.phase === 'error' || s.phase === 'done' ? s.phase : s.loop || (s.phase === 'sync' ? 'sync' : 'idle');
+  const mode = ['error', 'done', 'compile'].includes(s.phase) ? s.phase : s.loop || (s.phase === 'sync' ? 'sync' : 'idle');
   el['loop-text'].textContent = LOOP_TEXT[mode];
   el.loop.classList.toggle('on', ['micro', 'task', 'timer'].includes(mode));
   el.loop.classList.toggle('micro', mode === 'micro');
@@ -404,6 +450,8 @@ addEventListener('keydown', e => { // DevTools keys work everywhere, even in the
 
 // ---- start: a #sample=N link wins, then the last code, then the diagram example
 const fromHash = location.hash.match(/sample=(\d+)/);
-el.code.value = fromHash && SAMPLES[+fromHash[1]] ? SAMPLES[+fromHash[1]].code : localStorage.getItem(STORE) || SAMPLES[0].code;
+const linked = fromHash && SAMPLES[+fromHash[1]];
+el.code.value = linked ? linked.code : localStorage.getItem(STORE) || SAMPLES[0].code;
+el.ts.checked = linked ? !!linked.ts : localStorage.getItem(TS_STORE) === '1';
 gutter(); syncSampleName(); retrace();
 })();

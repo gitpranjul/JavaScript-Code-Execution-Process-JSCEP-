@@ -13,7 +13,7 @@ class DryRunError extends Error {
 
 // ---------------------------------------------------------------- tokenizer
 const PUNCT = ['===', '!==', '=>', '==', '!=', '<=', '>=', '&&', '||', '??', '++', '--', '+=', '-=', '*=', '/=', '%=',
-  '(', ')', '{', '}', '[', ']', ';', ',', '.', '?', ':', '+', '-', '*', '/', '%', '<', '>', '!', '='];
+  '(', ')', '{', '}', '[', ']', ';', ',', '.', '?', ':', '+', '-', '*', '/', '%', '<', '>', '!', '=', '|', '&']; // | and & only for TS types
 const KEYWORDS = new Set(['let', 'const', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'break', 'continue',
   'true', 'false', 'null', 'undefined', 'typeof', 'new']);
 const UNSUPPORTED = new Set(['async', 'await', 'class', 'try', 'catch', 'throw', 'switch', 'do', 'yield', 'import', 'export',
@@ -94,7 +94,7 @@ const PREC = { '??': 1, '||': 2, '&&': 3, '===': 4, '!==': 4, '==': 4, '!=': 4, 
 const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=']);
 
 class Parser {
-  constructor(src, firstLine = 1) { this.src = src; this.toks = tokenize(src, firstLine); this.i = 0; }
+  constructor(src, firstLine = 1, ts = false) { this.src = src; this.toks = tokenize(src, firstLine); this.i = 0; this.ts = ts; this.erased = []; }
   get tok() { return this.toks[this.i]; }
   peek(n = 1) { return this.toks[Math.min(this.i + n, this.toks.length - 1)]; }
   is(v) { const k = this.tok; return k.v === v && (k.t === 'p' || k.t === 'kw'); }
@@ -116,6 +116,61 @@ class Parser {
     this.i++; return k.v;
   }
 
+  // ---- TypeScript: types are parsed only so they can be erased, as tsc does; nothing checks them.
+  erase(from, kind) {
+    const a = this.toks[from], z = this.toks[this.i - 1];
+    this.erased.push({ start: a.pos, end: z.end, line: a.line, kind, text: this.src.slice(a.pos, z.end) });
+  }
+  skipBalanced(open, close) {
+    let depth = 0;
+    do {
+      if (this.tok.t === 'eof') this.fail(`Expected "${close}"`);
+      if (this.is(open)) depth++; else if (this.is(close)) depth--;
+      this.i++;
+    } while (depth > 0);
+  }
+  type() { // A | B & C, each a name, literal, object, tuple or function type, maybe with <args> and []
+    if (!this.eat('|')) this.eat('&');
+    do {
+      const k = this.tok;
+      if (this.is('(')) { this.skipBalanced('(', ')'); if (this.eat('=>')) this.type(); }
+      else if (this.is('{')) this.skipBalanced('{', '}');
+      else if (this.is('[')) this.skipBalanced('[', ']');
+      else if (['id', 'kw', 'str', 'num'].includes(k.t)) {
+        this.i++;
+        if (k.v === 'typeof' || k.v === 'keyof') this.i++;
+        while (this.eat('.')) this.i++;
+        if (this.is('<')) this.skipBalanced('<', '>');
+      } else this.fail('Expected a type');
+      while (this.is('[') && this.peek().t === 'p' && this.peek().v === ']') this.i += 2;
+    } while (this.eat('|') || this.eat('&'));
+  }
+  optType(kind) {
+    if (!this.ts || !this.is(':')) return;
+    const s = this.i; this.i++; this.type(); this.erase(s, kind);
+  }
+  genericCall() { // `<T>(` after a callee is a type argument list; otherwise `<` is less-than
+    const s = this.i;
+    try { this.skipBalanced('<', '>'); } catch { this.i = s; return false; }
+    if (!this.is('(')) { this.i = s; return false; }
+    this.erase(s, 'type arguments');
+    return true;
+  }
+  optGenerics() {
+    if (!this.ts || !this.is('<')) return;
+    const s = this.i; this.skipBalanced('<', '>'); this.erase(s, 'generic parameters');
+  }
+  tsDeclaration() { // interface / type alias: erased whole. enum is not erasable: tsc emits code for it.
+    const k = this.tok, line = k.line, s = this.i;
+    if (k.v === 'enum') throw new DryRunError('enum is not just a type: tsc turns it into a real JavaScript object, which the dry run does not do yet', line);
+    this.i += 2;
+    if (this.is('<')) this.skipBalanced('<', '>');
+    if (k.v === 'interface') { while (!this.is('{')) { if (this.tok.t === 'eof') this.fail('Expected "{"'); this.i++; } this.skipBalanced('{', '}'); }
+    else { this.expect('='); this.type(); this.eat(';'); }
+    this.erase(s, k.v === 'interface' ? 'interface' : 'type alias');
+    return { type: 'Empty', line };
+  }
+
   program() {
     const body = [];
     while (this.tok.t !== 'eof') body.push(this.statement());
@@ -125,6 +180,7 @@ class Parser {
   statement() {
     const k = this.tok, line = k.line;
     if (k.t === 'id' && UNSUPPORTED.has(k.v)) throw new DryRunError(`"${k.v}" is not supported in the dry run yet`, line);
+    if (this.ts && k.t === 'id' && ['interface', 'type', 'enum'].includes(k.v) && this.peek().t === 'id' && !this.peek().nl) return this.tsDeclaration();
     if (this.is('{')) return this.block();
     if (this.eat(';')) return { type: 'Empty', line };
     if (k.t === 'kw') {
@@ -166,6 +222,8 @@ class Parser {
     const decls = [];
     do {
       const name = this.ident();
+      if (this.ts && this.is('!')) { const s = this.i; this.i++; this.erase(s, 'definite assignment mark'); }
+      this.optType('type annotation');
       const init = this.eat('=') ? this.expr() : null;
       if (!init && kind === 'const') throw new DryRunError(`const ${name} needs a value`, line);
       decls.push({ name, init });
@@ -195,7 +253,9 @@ class Parser {
     let name = null;
     if (this.tok.t === 'id') name = this.ident();
     else if (isDecl) this.fail('Expected a function name');
+    this.optGenerics();
     const params = this.params();
+    this.optType('return type');
     const body = this.block();
     return { type: isDecl ? 'FuncDecl' : 'FuncExpr', name, params, body, line };
   }
@@ -203,7 +263,11 @@ class Parser {
   params() {
     this.expect('(');
     const ps = [];
-    if (!this.is(')')) do ps.push(this.ident()); while (this.eat(','));
+    if (!this.is(')')) do {
+      ps.push(this.ident());
+      if (this.ts && this.is('?')) { const s = this.i; this.i++; this.erase(s, 'optional mark'); }
+      this.optType('parameter type');
+    } while (this.eat(','));
     this.expect(')');
     return ps;
   }
@@ -232,12 +296,17 @@ class Parser {
       else if (k.v === ')' && --depth === 0) break;
     }
     const next = this.toks[j + 1];
+    if (next && next.t === 'p' && next.v === ':' && this.ts) { // (a: T): R => ... : try reading a return type
+      const save = this.i;
+      try { this.i = j + 2; this.type(); return this.is('=>'); } catch { return false; } finally { this.i = save; }
+    }
     return !!next && next.t === 'p' && next.v === '=>';
   }
 
   arrow() {
     const line = this.tok.line;
     const params = this.tok.t === 'id' ? [this.ident()] : this.params();
+    this.optType('return type');
     this.expect('=>');
     if (this.is('{')) return { type: 'FuncExpr', arrow: true, name: null, params, body: this.block(), line };
     const e = this.expr();
@@ -301,6 +370,12 @@ class Parser {
       } else if (this.is('(')) {
         e = { type: 'Call', callee: e, args: this.args(), line: e.line };
         e.src = this.text(start);
+      } else if (this.ts && this.tok.t === 'id' && (this.tok.v === 'as' || this.tok.v === 'satisfies') && !this.tok.nl) {
+        const s = this.i; this.i++; this.type(); this.erase(s, `${this.toks[s].v} assertion`);
+      } else if (this.ts && this.is('<') && this.genericCall()) {
+        // f<T>(x): the type arguments were erased; the call itself is read next turn
+      } else if (this.ts && this.is('!') && !this.tok.nl) {
+        const s = this.i; this.i++; this.erase(s, 'non-null assertion');
       } else return e;
     }
   }
@@ -361,7 +436,23 @@ class Parser {
   }
 }
 
-const parse = src => new Parser(src).program();
+const parse = (src, { ts = false } = {}) => new Parser(src, 1, ts).program();
+
+/** TypeScript to JavaScript the way tsc does it for erasable syntax: types are removed, nothing else changes.
+    Removed text keeps its line breaks, so line N of the JavaScript is line N of the TypeScript. */
+function compileTs(source) {
+  const p = new Parser(source, 1, true);
+  p.program();
+  let js = '', at = 0;
+  for (const e of p.erased.sort((a, b) => a.start - b.start)) {
+    let start = e.start;
+    while (start > at && (source[start - 1] === ' ' || source[start - 1] === '\t')) start--; // `x as T` -> `x`, not `x `
+    js += source.slice(at, start) + source.slice(start, e.end).replace(/[^\n]/g, '');
+    at = e.end;
+  }
+  js += source.slice(at);
+  return { js, erased: p.erased.map(({ line, kind, text }) => ({ line, kind, text })) };
+}
 
 // ---------------------------------------------------------------- runtime values
 const TDZ = Symbol('TDZ');
@@ -1004,10 +1095,17 @@ class Machine {
 }
 
 /** Run `source` and return every step. A problem in the code comes back as `error`, never as a throw. */
-function trace(source, { maxSteps = 2000 } = {}) {
+function trace(source, { maxSteps = 2000, ts = false } = {}) {
   const m = new Machine(maxSteps);
   try {
-    m.start(parse(source));
+    const parser = new Parser(source, 1, ts), program = parser.program();
+    if (ts) {
+      const n = parser.erased.length;
+      m.phase = 'compile';
+      m.snap(0, `Compile time: tsc reads the TypeScript and erases ${n} piece${n === 1 ? '' : 's'} of type information (annotations, interfaces, type aliases, "as"). What is left is plain JavaScript, and that is all V8 ever runs: types do not exist at run time.`);
+      m.phase = 'sync';
+    }
+    m.start(program);
     return { steps: m.steps, error: null };
   } catch (e) {
     if (!(e instanceof DryRunError)) throw e;
@@ -1017,7 +1115,7 @@ function trace(source, { maxSteps = 2000 } = {}) {
   }
 }
 
-const api = { trace, parse, tokenize, DryRunError };
+const api = { trace, parse, tokenize, compileTs, DryRunError };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.JSCEPDryRun = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

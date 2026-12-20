@@ -83,7 +83,19 @@ This is a **teaching model of V8**, not its real internals:
 `key` values stay the same while an item lives, so a UI can animate items entering and leaving.
 TypeScript types ship in `index.d.ts`.
 
-`parse(source)` and `tokenize(source)` are exported too, for tools that want the syntax tree.
+`parse(source, { ts })` and `tokenize(source)` are exported too, for tools that want the syntax tree.
+
+### TypeScript
+
+TypeScript is JavaScript plus types, and the types are gone before the code runs. `trace(source, { ts: true })`
+erases them the way tsc does for erasable syntax, adds a first `compile` step that says so, and runs the
+JavaScript that is left. `compileTs(source)` returns that JavaScript (`js`, same line numbers) and the list
+of what was removed (`erased`).
+
+Erased: annotations on variables, parameters and return types, `?` optional marks, `interface`, `type`,
+`as` / `satisfies`, `!` non-null and definite-assignment marks, generic parameters and type arguments.
+Not supported: `enum` (tsc generates a real object for it), `namespace`, classes. **Nothing type-checks the
+code**: a type error is not reported, as it would be by tsc.
 
 ## What it runs
 

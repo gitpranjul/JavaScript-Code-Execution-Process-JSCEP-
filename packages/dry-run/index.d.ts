@@ -41,7 +41,8 @@ export interface TraceStep {
   line: number;
   /** Plain-English explanation of what just happened. */
   note: string;
-  phase: 'sync' | 'micro' | 'task' | 'done' | 'error';
+  /** `compile` is the first step of a TypeScript trace: tsc erasing the types. */
+  phase: 'compile' | 'sync' | 'micro' | 'task' | 'done' | 'error';
   /** Set when the event loop itself acted in this step. */
   loop: 'idle' | 'micro' | 'timer' | 'task' | null;
   /** Virtual clock in ms. */
@@ -106,13 +107,26 @@ export interface TraceResult {
 export interface TraceOptions {
   /** Stop with an error after this many steps (default 2000), so endless loops end. */
   maxSteps?: number;
+  /** Read `source` as TypeScript: types are erased (as tsc does), then the JavaScript runs. Nothing type-checks it. */
+  ts?: boolean;
 }
+
+/** One piece of TypeScript that compiling removed. */
+export interface ErasedType {
+  line: number;
+  kind: 'type annotation' | 'parameter type' | 'return type' | 'interface' | 'type alias' | 'as assertion' | 'satisfies assertion'
+    | 'optional mark' | 'non-null assertion' | 'definite assignment mark' | 'generic parameters' | 'type arguments';
+  text: string;
+}
+
+/** Compile TypeScript to JavaScript by erasing types. Line N of `js` is line N of `source`. Throws DryRunError on code it cannot read. */
+export function compileTs(source: string): { js: string; erased: ErasedType[] };
 
 /** Run `source` in the tracer and return every step. Never throws for a problem in `source`. */
 export function trace(source: string, options?: TraceOptions): TraceResult;
 
 /** Parse `source` into the tracer's syntax tree. Throws DryRunError on unsupported or invalid code. */
-export function parse(source: string): unknown;
+export function parse(source: string, options?: { ts?: boolean }): unknown;
 
 export interface Token {
   t: 'num' | 'str' | 'tpl' | 'id' | 'kw' | 'p' | 'eof';
@@ -131,6 +145,7 @@ declare const api: {
   trace: typeof trace;
   parse: typeof parse;
   tokenize: typeof tokenize;
+  compileTs: typeof compileTs;
   DryRunError: typeof DryRunError;
 };
 export default api;

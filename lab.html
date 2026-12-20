@@ -16,6 +16,7 @@
   <a class="btn ghost" href="index.html" aria-label="Back to the JSCEP map">&#8249; Map</a>
   <h1>JSCEP <span>Dry Run Lab</span></h1>
   <label class="pick"><span class="sr">Example program</span><select id="sample"></select></label>
+  <label class="ts-toggle" title="Read the code as TypeScript: tsc erases the types, then the JavaScript runs"><input type="checkbox" id="ts"> TypeScript</label>
   <button id="install" class="btn" hidden>Install app</button>
 </header>
 
@@ -29,6 +30,11 @@
         <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="JavaScript code to dry run"></textarea>
       </div>
     </div>
+    <section id="compiled" class="compiled" aria-labelledby="compiled-h" hidden>
+      <h3 id="compiled-h">Compiled JavaScript <small>what V8 actually runs: tsc erased the types, nothing else changed</small></h3>
+      <ol id="js-out" class="js-out"></ol>
+      <p id="erased-sum" class="erased-sum"></p>
+    </section>
     <p id="error" class="error" role="alert" hidden></p>
     <div class="controls" role="group" aria-label="Step controls">
       <button id="first" class="btn icon" aria-label="First step">&#171;</button>
