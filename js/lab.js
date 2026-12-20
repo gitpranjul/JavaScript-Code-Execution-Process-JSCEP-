@@ -4,7 +4,7 @@
 const { trace } = window.JSCEPDryRun;
 const $ = id => document.getElementById(id);
 const el = Object.fromEntries(['code', 'gutter', 'hl', 'note', 'count', 'scrub', 'stack', 'webapis', 'micro', 'tasks',
-  'console', 'loop', 'loop-text', 'error', 'play', 'speed', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
+  'console', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
 const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -170,7 +170,7 @@ function renderList(box, items, keyOf, sig, fill) {
     node.classList.add('leave');
     const gone = () => node.remove();
     node.addEventListener('animationend', gone, { once: true });
-    setTimeout(gone, 450); // in case the animation never runs (hidden tab)
+    setTimeout(gone, 700); // in case the animation never runs (hidden tab)
   }
   box.classList.toggle('is-empty', items.length === 0);
 }
@@ -243,7 +243,15 @@ function show(i) {
 }
 
 // ---- playback
-const delay = () => 1300 / Number(el.speed.value);
+// At 1x each step stays long enough for a beginner to read its note (about 200 words a minute).
+const READ_MS_PER_WORD = 300, MIN_STEP_MS = 2500, MAX_STEP_MS = 8000;
+const delay = () => {
+  const words = (steps[at]?.note || '').split(/\s+/).length;
+  return Math.min(Math.max(words * READ_MS_PER_WORD, MIN_STEP_MS), MAX_STEP_MS) / Number(el.speed.value);
+};
+const showSpeed = () => { el['speed-out'].textContent = `${el.speed.value}\u00D7`; };
+el.speed.addEventListener('input', showSpeed);
+showSpeed();
 function setPlayButton(on) { el.play.textContent = on ? '\u275A\u275A' : '\u25B6'; el.play.setAttribute('aria-label', on ? 'Pause' : 'Play'); }
 function stop() { clearTimeout(playing); playing = 0; setPlayButton(false); }
 function tick() {
@@ -255,7 +263,7 @@ function play() {
   if (playing) return stop();
   if (at >= steps.length - 1) show(0);
   setPlayButton(true);
-  playing = setTimeout(tick, Math.min(delay(), 500));
+  playing = setTimeout(tick, delay()); // the current step gets its full reading time too
 }
 el.play.onclick = play;
 el.first.onclick = () => { stop(); show(0); };
