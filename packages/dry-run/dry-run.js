@@ -476,6 +476,49 @@ const GC_GARBAGE_LIMIT = 3, SURVIVALS_TO_OLD = 2;
 // FILE_MS and a network round trip NET_MS of virtual time. DISK is the pretend file system fs reads from.
 const NODE_THREADS = 4, FILE_MS = 4, NET_MS = 20;
 const DISK = { 'data.txt': 'Hello from the disk', 'config.json': '{"port": 3000}', 'notes.txt': 'libuv reads files on a thread' };
+// What each operating system does under the same JavaScript: how it starts the process, loads the program,
+// waits for I/O and sandboxes a browser tab. A teaching summary, not every detail.
+// `generic` is used when no OS is chosen: the notes then name all three.
+const OSES = {
+  generic: { poller: 'epoll on Linux, kqueue on macOS, IOCP on Windows', wait: 'epoll_wait / kqueue / GetQueuedCompletionStatus', file: 'open, read and close system calls' },
+  linux: {
+    name: 'Linux', exe: 'node', binary: 'ELF', loader: 'the dynamic loader ld-linux.so', libs: 'libc.so, libstdc++.so',
+    spawn: 'fork() + execve()', poller: 'epoll', wait: 'epoll_wait()', completion: false, file: 'open(), read() and close() system calls',
+    threads: 'pthreads', exit: 'exit_group()', sandbox: 'seccomp-bpf system-call filters and Linux namespaces',
+    tab: 'fork() from Chrome\'s zygote process',
+  },
+  mac: {
+    name: 'macOS', exe: 'node', binary: 'Mach-O', loader: 'dyld', libs: 'libSystem.dylib',
+    spawn: 'posix_spawn()', poller: 'kqueue', wait: 'kevent()', completion: false, file: 'open(), read() and close() system calls',
+    threads: 'pthreads', exit: 'exit()', sandbox: 'a Seatbelt sandbox profile', tab: 'posix_spawn()',
+  },
+  windows: {
+    name: 'Windows', exe: 'node.exe', binary: 'PE (.exe)', loader: 'the Windows loader in ntdll.dll', libs: 'kernel32.dll, ws2_32.dll',
+    spawn: 'CreateProcessW()', poller: 'IOCP (I/O completion ports)', wait: 'GetQueuedCompletionStatusEx()', completion: true,
+    file: 'CreateFileW(), ReadFile() and CloseHandle() calls', threads: 'Windows threads', exit: 'ExitProcess()',
+    sandbox: 'a restricted token, a job object and low integrity level', tab: 'CreateProcessW()',
+  },
+};
+
+// The process-start stages shown before the program runs: [label, note] pairs.
+function bootStages(o, node, ts) {
+  const file = `app.${ts ? 'ts' : 'js'}`;
+  const tsStage = ts ? [['tsc: TS \u2192 JS', null]] : []; // its note is the compile step's own
+  return node ? [
+    [`Shell \u2192 ${o.spawn}`, `You type "node ${file}". The shell asks the ${o.name} kernel to start a new process with ${o.spawn}: it gets its own process id and its own virtual memory.`],
+    [`Load ${o.binary}`, `The kernel maps the ${o.exe} program file (${o.binary} format) into that memory, and ${o.loader} links the shared libraries it needs (${o.libs}).`],
+    ['Start V8 + libuv', `node's main() starts V8 (its heap and isolate) on the main thread and libuv's event loop, which will wait for I/O with ${o.poller}. libuv makes its 4 thread-pool threads (${o.threads}) only when the first job needs them.`],
+    ...tsStage,
+    [`Run ${file}`, null],
+  ] : [
+    [`Tab \u2192 ${o.tab}`, `Chrome's browser process starts a renderer process for this tab with ${o.tab}. Each tab's JavaScript runs in its own OS process.`],
+    ['Sandbox', `${o.name} locks the renderer in a sandbox: ${o.sandbox}. It cannot open files or sockets itself; it asks the browser process over IPC.`],
+    ['Start V8 + Blink', 'V8 (its heap and isolate) and Blink start on the renderer\'s main thread, and its event loop waits for tasks. Timers and the network run outside JavaScript: in the browser process and its network service.'],
+    ...tsStage,
+    ['Run the script', null],
+  ];
+}
+
 const nsObj = obj => Object.assign(Object.create(null), obj);
 const qItem = x => ({ key: x.key, label: x.label });
 
@@ -495,8 +538,9 @@ function varNames(stmts, out = []) {
 
 // ---------------------------------------------------------------- the machine
 class Machine {
-  constructor(maxSteps, runtime = 'browser') {
+  constructor(maxSteps, runtime = 'browser', os = null) {
     this.node = runtime === 'node';
+    this.os = OSES[os] || OSES.generic;
     this.max = maxSteps; this.steps = []; this.out = []; this.stack = [];
     this.timers = []; this.tasks = []; this.micro = [];
     this.clock = 0; this.seq = 0; this.calls = new Map(); this.phase = 'sync'; this.line = 0;
@@ -548,14 +592,14 @@ class Machine {
         this.need(cb, 'fs.readFile', line);
         const t = this.startThread({ key: `io${++this.seq}`, label: `readFile("${path}") \u2192 ${fnLabel(cb)}`, cb, args: this.fileResult(path) });
         return [undefined, t
-          ? `fs.readFile hands the work to libuv. Disk reads block, so libuv runs this one on thread-pool thread ${t} of ${NODE_THREADS} (the open, read and close system calls happen there); JavaScript goes on at once`
+          ? `fs.readFile hands the work to libuv. Disk reads block, so libuv runs this one on thread-pool thread ${t} of ${NODE_THREADS} (the ${this.os.file} happen there); JavaScript goes on at once`
           : `fs.readFile: all ${NODE_THREADS} thread-pool threads are busy, so this read waits in libuv's queue for a free thread`];
       })),
       readFileSync: b('fs.readFileSync', ([path], line) => this.native('fs.readFileSync', line, () => {
         const [err, text] = this.fileResult(path);
         this.clock += FILE_MS;
         if (err) throw new DryRunError(`ENOENT: no such file or directory, open '${path}'`, line);
-        return [text, `fs.readFileSync blocks the main thread: the open, read and close system calls run right here and JavaScript waits ${FILE_MS}ms. The event loop can do nothing meanwhile`];
+        return [text, `fs.readFileSync blocks the main thread: the ${this.os.file} run right here and JavaScript waits ${FILE_MS}ms. The event loop can do nothing meanwhile`];
       })),
     });
     const http = nsObj({
@@ -563,7 +607,7 @@ class Machine {
         this.need(cb, 'http.get', line);
         const res = nsObj({ statusCode: 200, body: `response from ${url}` });
         this.kernel.push({ key: `io${++this.seq}`, label: `GET ${url} \u2192 ${fnLabel(cb)}`, cb, args: [res], due: this.clock + NET_MS });
-        return [undefined, 'http.get opens a socket. Network I/O does not block, so no thread is used: libuv asks the OS kernel to watch the socket (epoll on Linux, kqueue on macOS, IOCP on Windows) and JavaScript goes on'];
+        return [undefined, `http.get opens a socket. Network I/O does not block, so no thread is used: libuv asks the OS kernel to watch the socket (${this.os.poller}) and JavaScript goes on`];
       })),
     });
     Object.assign(this.globals, {
@@ -653,7 +697,7 @@ class Machine {
         const next = this.nextEvent();
         if (next !== Infinity && next > this.clock) {
           this.phase = 'task';
-          this.snap(0, `Poll phase: nothing is ready, so libuv blocks in the OS (epoll_wait / kqueue / GetQueuedCompletionStatus) until the next timer or I/O event, ${next - this.clock}ms from now. The main thread sleeps and uses no CPU`, { loop: 'poll' });
+          this.snap(0, `Poll phase: nothing is ready, so libuv blocks in the OS (${this.os.wait}) until the next timer or I/O event, ${next - this.clock}ms from now. The main thread sleeps and uses no CPU`, { loop: 'poll' });
           this.clock = next;
           this.complete(this.clock);
         }
@@ -662,7 +706,9 @@ class Machine {
         const io = this.pollQ.shift();
         this.runCallback(io, 'poll', io.thread
           ? `Poll phase: thread ${io.thread} has finished ${io.label.split(' \u2192')[0]}, so its callback runs on the main thread`
-          : `Poll phase: the OS kernel reports the socket is readable (the response arrived), so the callback runs on the main thread`);
+          : this.os.completion
+            ? `Poll phase: IOCP hands libuv a completion packet for the socket operation it started (Windows reports finished operations, not "ready to read"), so the callback runs on the main thread`
+            : `Poll phase: the OS kernel${this.os.name ? ` (${this.os.poller})` : ''} reports the socket is readable (the response arrived), so libuv reads it and the callback runs on the main thread`);
         this.drainNode();
       }
       this.nodePhase = 'check';
@@ -692,7 +738,7 @@ class Machine {
     const ref = v => (isHeap(v) && this.ids.has(v) ? { ref: this.ids.get(v) } : {});
     this.steps.push({
       line, note: notes.length ? `${note} \u00B7 ${notes.join(' \u00B7 ')}` : note,
-      phase: this.phase, clock: this.clock, loop: extra.loop || null, gc: extra.gc || null, changed: extra.changed || [],
+      phase: this.phase, clock: this.clock, loop: extra.loop || null, boot: extra.boot || this.boot || null, gc: extra.gc || null, changed: extra.changed || [],
       stack: this.stack.map(f => ({ key: f.key, name: f.name, scopes: f.envs.map(e => ({
         label: e.label,
         vars: [...e.vars].map(([name, r]) => ({ name, kind: r.kind, tdz: r.value === TDZ, value: r.value === TDZ ? 'TDZ' : this.fmt(r.value), ...ref(r.value) })),
@@ -1247,22 +1293,32 @@ class Machine {
     this.safePoint('the program is idle, so V8 uses the idle time to collect garbage');
     this.phase = 'done';
     this.snap(0, this.node
-      ? 'Done: no timer, I/O or callback is left, so the libuv loop exits and the Node.js process ends.'
+      ? `Done: no timer, I/O or callback is left, so the libuv loop exits and the Node.js process ends${this.os.name ? `: it calls ${this.os.exit} and ${this.os.name} frees all its memory` : ''}.`
       : 'Done: the call stack, Microtask Queue, Task Queue and Web APIs are all empty.');
   }
 }
 
 /** Run `source` and return every step. A problem in the code comes back as `error`, never as a throw. */
-function trace(source, { maxSteps = 2000, ts = false, runtime = 'browser' } = {}) {
-  const m = new Machine(maxSteps, runtime);
+function trace(source, { maxSteps = 2000, ts = false, runtime = 'browser', os = null } = {}) {
+  if (os !== null && !(os in OSES && os !== 'generic')) throw new TypeError(`os must be 'linux', 'mac' or 'windows', not ${JSON.stringify(os)}`);
+  const m = new Machine(maxSteps, runtime, os);
   try {
     const parser = new Parser(source, 1, ts), program = parser.program();
+    const stages = os ? bootStages(OSES[os], m.node, ts) : [];
+    const labels = stages.map(([label]) => label), boot = at => ({ os: OSES[os].name, poller: OSES[os].poller, stages: labels, at });
+    stages.forEach(([, note], at) => {
+      if (!note) return;
+      m.phase = 'boot';
+      m.snap(0, `Process start on ${OSES[os].name}: ${note}`, { boot: boot(at) });
+    });
+    m.phase = 'sync';
     if (ts) {
       const n = parser.erased.length;
       m.phase = 'compile';
-      m.snap(0, `Compile time: tsc reads the TypeScript and erases ${n} piece${n === 1 ? '' : 's'} of type information (annotations, interfaces, type aliases, "as"). What is left is plain JavaScript, and that is all V8 ever runs: types do not exist at run time.`);
+      m.snap(0, `Compile time: tsc reads the TypeScript and erases ${n} piece${n === 1 ? '' : 's'} of type information (annotations, interfaces, type aliases, "as"). What is left is plain JavaScript, and that is all V8 ever runs: types do not exist at run time.`, { boot: os ? boot(labels.length - 2) : null });
       m.phase = 'sync';
     }
+    m.boot = os ? boot(labels.length - 1) : null;
     m.start(program);
     return { steps: m.steps, error: null };
   } catch (e) {

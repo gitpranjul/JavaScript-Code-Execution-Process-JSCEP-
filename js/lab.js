@@ -4,8 +4,8 @@
 const { trace, compileTs } = window.JSCEPDryRun;
 const $ = id => document.getElementById(id);
 const el = Object.fromEntries(['code', 'gutter', 'hl', 'note', 'count', 'scrub', 'stack', 'webapis', 'micro', 'tasks',
-  'console', 'runtime', 'web-title', 'task-h', 'node-panel', 'phases', 'ticks', 'pollq', 'immediates', 'threads', 'waiting', 'kernel', 'ts', 'compiled', 'js-out', 'erased-sum', 'heap', 'shapes', 'gc-banner', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
-const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code', TS_STORE = 'jscep-lab-ts', RT_STORE = 'jscep-lab-runtime';
+  'console', 'runtime', 'os', 'boot', 'boot-os', 'poller', 'web-title', 'task-h', 'node-panel', 'phases', 'ticks', 'pollq', 'immediates', 'threads', 'waiting', 'kernel', 'ts', 'compiled', 'js-out', 'erased-sum', 'heap', 'shapes', 'gc-banner', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
+const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code', TS_STORE = 'jscep-lab-ts', RT_STORE = 'jscep-lab-runtime', OS_STORE = 'jscep-lab-os';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 const SAMPLES = [
@@ -245,6 +245,7 @@ el.sample.addEventListener('change', () => {
 });
 el.ts.addEventListener('change', () => { localStorage.setItem(TS_STORE, el.ts.checked ? '1' : ''); retrace(); });
 el.runtime.addEventListener('change', () => { localStorage.setItem(RT_STORE, el.runtime.value); retrace(); });
+el.os.addEventListener('change', () => { localStorage.setItem(OS_STORE, el.os.value); retrace(); });
 
 // TypeScript mode: show the JavaScript that tsc's type erasure leaves, line for line.
 function showCompiled() {
@@ -264,7 +265,7 @@ function retrace() {
   stop();
   let r;
   showCompiled();
-  try { r = trace(el.code.value, { ts: el.ts.checked, runtime: el.runtime.value }); } catch (e) { r = { steps: [], error: { message: `Internal error in the dry run: ${e.message}`, line: 0 } }; }
+  try { r = trace(el.code.value, { ts: el.ts.checked, runtime: el.runtime.value, os: el.os.value }); } catch (e) { r = { steps: [], error: { message: `Internal error in the dry run: ${e.message}`, line: 0 } }; }
   steps = r.steps;
   findPausePoints();
   el.error.hidden = !r.error;
@@ -304,6 +305,7 @@ function renderList(box, items, keyOf, sig, fill) {
 const textList = (box, items, keyOf, text) => renderList(box, items, keyOf, text, it => [text(it)]);
 
 const LOOP_TEXT = {
+  boot: 'Process start: the OS is setting up the process, so the event loop has not started.',
   compile: 'Compile time: nothing runs yet, so the event loop has not started.',
   nextTick: 'nextTick queue: Node runs these before any promise microtask.',
   timers: 'libuv timers phase: callbacks of due timers run.',
@@ -406,11 +408,12 @@ function show(i) {
   textList(el.tasks, s.tasks, t => t.key, t => t.label);
   textList(el.console, s.console.map((text, n) => ({ text, n })), c => `c${c.n}`, c => c.text);
 
-  const mode = ['error', 'done', 'compile'].includes(s.phase) ? s.phase : s.loop || (s.phase === 'sync' ? 'sync' : 'idle');
+  const mode = ['error', 'done', 'compile', 'boot'].includes(s.phase) ? s.phase : s.loop || (s.phase === 'sync' ? 'sync' : 'idle');
   el['loop-text'].textContent = LOOP_TEXT[mode];
   el.loop.classList.toggle('on', ['micro', 'task', 'timer', 'nextTick', 'timers', 'poll', 'check'].includes(mode));
   el.loop.classList.toggle('micro', mode === 'micro' || mode === 'nextTick');
   showNode(s.node);
+  showBoot(s.boot);
 
   el.first.disabled = el.prev.disabled = at === 0;
   el.next.disabled = el.last.disabled = at === steps.length - 1;
@@ -418,6 +421,15 @@ function show(i) {
   el['d-clear'].disabled = !breakpoints.size;
   el['dbg-status'].hidden = !hits(at);
   el['dbg-status'].textContent = `\u23F8 Paused on breakpoint, line ${s.line}`;
+}
+
+// Process start: the stages the OS goes through before the first line runs; done ones are ticked.
+function showBoot(b) {
+  el['boot-os'].textContent = b ? `on ${b.os}` : '';
+  el.poller.textContent = b ? b.poller : 'epoll / kqueue / IOCP';
+  const labels = b ? b.stages.join('|') : '';
+  if (el.boot.dataset.sig !== labels) { el.boot.replaceChildren(...(b ? b.stages.map(label => h('li', '', label)) : [])); el.boot.dataset.sig = labels; }
+  [...el.boot.children].forEach((li, i) => { li.classList.toggle('on', b && i === b.at); li.classList.toggle('done', b && i < b.at); });
 }
 
 // Node.js runtime: libuv's phases and queues, its thread pool and the OS kernel.
@@ -517,5 +529,7 @@ const linked = fromHash && SAMPLES[+fromHash[1]];
 el.code.value = linked ? linked.code : localStorage.getItem(STORE) || SAMPLES[0].code;
 el.ts.checked = linked ? !!linked.ts : localStorage.getItem(TS_STORE) === '1';
 el.runtime.value = linked ? linked.runtime || 'browser' : localStorage.getItem(RT_STORE) || 'browser';
+// first visit: the OS this browser runs on
+el.os.value = localStorage.getItem(OS_STORE) || (/Win/.test(navigator.platform) ? 'windows' : /Mac/.test(navigator.platform) ? 'mac' : 'linux');
 gutter(); syncSampleName(); retrace();
 })();

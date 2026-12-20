@@ -41,8 +41,8 @@ export interface TraceStep {
   line: number;
   /** Plain-English explanation of what just happened. */
   note: string;
-  /** `compile` is the first step of a TypeScript trace: tsc erasing the types. */
-  phase: 'compile' | 'sync' | 'micro' | 'task' | 'done' | 'error';
+  /** `boot` steps come first when an `os` is chosen: the OS starting the process. `compile` is tsc erasing the types. */
+  phase: 'boot' | 'compile' | 'sync' | 'micro' | 'task' | 'done' | 'error';
   /** Set when the event loop itself acted in this step. */
   /** What the event loop did in this step. `timers`, `poll`, `check` and `nextTick` only happen in the Node.js runtime. */
   loop: 'idle' | 'micro' | 'timer' | 'task' | 'nextTick' | 'timers' | 'poll' | 'check' | null;
@@ -65,6 +65,19 @@ export interface TraceStep {
   gc: TraceGc | null;
   /** Node.js runtime only (null in the browser runtime): libuv's queues, thread pool and the OS kernel. */
   node: NodeState | null;
+  /** Set on every step when an `os` is chosen: the process-start stages and which one this step is in. */
+  boot: BootState | null;
+}
+
+export interface BootState {
+  /** 'Linux', 'macOS' or 'Windows'. */
+  os: string;
+  /** How this OS waits for I/O: epoll, kqueue or IOCP. */
+  poller: string;
+  /** Stage labels in order; the last one is the program running. */
+  stages: string[];
+  /** Index into `stages` of the stage this step is in. */
+  at: number;
 }
 
 export interface NodeState {
@@ -130,6 +143,8 @@ export interface TraceOptions {
   ts?: boolean;
   /** `node` adds process.nextTick, setImmediate, require('fs') and require('http') and runs libuv's event loop. Default `browser`. */
   runtime?: 'browser' | 'node';
+  /** Show how this OS starts the process (boot steps) and name its own system calls and I/O mechanism. Default: none. */
+  os?: 'linux' | 'mac' | 'windows' | null;
 }
 
 /** One piece of TypeScript that compiling removed. */

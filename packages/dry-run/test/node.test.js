@@ -61,3 +61,21 @@ test('Node-only APIs are not in the browser runtime, and unknown modules are ref
   assert.match(node("require('net');").error.message, /only 'fs' and 'http'/);
   assert.equal(trace('let a = 1;').steps.at(-1).node, null);
 });
+
+test('os: boot steps and the OS\'s own I/O mechanism', () => {
+  const src = "const http = require('http'); http.get('http://x', r => console.log(r.statusCode));";
+  for (const [os, spawn, wait] of [['linux', 'fork', 'epoll_wait'], ['mac', 'posix_spawn', 'kevent'], ['windows', 'CreateProcessW', 'GetQueuedCompletionStatusEx']]) {
+    const r = trace(src, { runtime: 'node', os });
+    const boots = r.steps.filter(s => s.phase === 'boot');
+    assert.equal(boots.length, 3);
+    assert.match(boots[0].note, new RegExp(spawn));
+    assert.ok(r.steps.some(s => s.note.includes(wait)), `${os} waits with ${wait}`);
+    assert.equal(r.steps.at(-1).boot.at, r.steps.at(-1).boot.stages.length - 1);
+    assert.deepEqual(out(r), ['200']);
+  }
+  const ts = trace('let a: number = 1;', { os: 'mac', ts: true });
+  assert.deepEqual(ts.steps.map(s => s.phase).slice(0, 4), ['boot', 'boot', 'boot', 'compile']);
+  assert.equal(ts.steps[3].boot.stages[ts.steps[3].boot.at], 'tsc: TS \u2192 JS');
+  assert.equal(trace('1;').steps[0].boot, null);
+  assert.throws(() => trace('1;', { os: 'dos' }), /os must be/);
+});

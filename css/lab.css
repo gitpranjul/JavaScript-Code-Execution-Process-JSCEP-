@@ -128,6 +128,16 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4
 .phases li { padding: 4px 10px; border-radius: 999px; background: #eef3f8; color: var(--muted); font: 600 12px var(--mono); transition: background .3s, color .3s; }
 .phases li[data-p="pending"], .phases li[data-p="close"] { opacity: .55; }
 .phases li.on { background: #3c873a; color: #fff; box-shadow: 0 0 0 3px #3c873a44; }
+/* ---- process start: OS stages before the first line runs */
+.c-boot { color: #5d4037; }
+.note.boot { border-left-color: #5d4037; background: #f6efe9; }
+.boot { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 10px; padding: 0; counter-reset: b; }
+.boot li { counter-increment: b; padding: 4px 9px; border-radius: 8px; background: #f3eeea; color: var(--muted); font: 600 12px var(--mono); transition: background .3s, color .3s; }
+.boot li::before { content: counter(b) ". "; }
+.boot li + li { position: relative; margin-left: 12px; }
+.boot li + li::after { content: "\2192"; position: absolute; left: -13px; color: var(--muted); }
+.boot li.done { background: #e7dfd8; color: #5d4037; }
+.boot li.on { background: #5d4037; color: #fff; box-shadow: 0 0 0 3px #5d403744; }
 .tick .item { background: #8e24aa; } .pollq .item { background: #00796b; } .check .item { background: #ef6c00; }
 .wait .item { background: #78909c; } .kernel .item { background: #37474f; }
 .os-box { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: #f1f4f8; border: 1px solid var(--line); }

@@ -101,6 +101,24 @@ TypeScript types ship in `index.d.ts`.
 
 Each step then carries `node: { phase, ticks, immediates, poll, threads, waiting, kernel }`.
 
+### Operating systems: Linux, macOS, Windows
+
+The same JavaScript runs the same way everywhere; what differs is the OS underneath.
+`trace(source, { os: 'linux' | 'mac' | 'windows' })` adds `boot` steps before the program runs, and
+the notes name that OS's own calls:
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| start node | `fork()` + `execve()` | `posix_spawn()` | `CreateProcessW()` |
+| program file, loader | ELF, ld-linux.so | Mach-O, dyld | PE (.exe), ntdll.dll |
+| wait for I/O | epoll (readiness) | kqueue (readiness) | IOCP (completion) |
+| file read on a pool thread | `open` / `read` / `close` | `open` / `read` / `close` | `CreateFileW` / `ReadFile` / `CloseHandle` |
+| Chrome tab sandbox | seccomp-bpf + namespaces | Seatbelt | restricted token + job object |
+
+Browser runtime: the stages are the tab's renderer process, its sandbox and V8 + Blink starting. With
+`ts: true` a `tsc: TS → JS` stage comes before the run. Every step then has
+`boot: { os, poller, stages, at }`. A teaching summary: real process start-up has many more steps.
+
 ### TypeScript
 
 TypeScript is JavaScript plus types, and the types are gone before the code runs. `trace(source, { ts: true })`
