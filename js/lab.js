@@ -99,6 +99,7 @@ let later = 'never reached';` },
 
 let steps = [], at = 0, playing = 0, typing = 0;
 const breakpoints = new Set();
+let pausePoints = new Set(); // step indexes where execution arrives on a breakpoint line
 
 // Small DOM builder: text always goes in through textContent, never as markup.
 function h(tag, cls, ...kids) {
@@ -133,6 +134,7 @@ el.gutter.addEventListener('click', e => {
   const line = +b.dataset.line;
   if (!breakpoints.delete(line)) breakpoints.add(line);
   markBreakpoint(b);
+  findPausePoints();
   if (steps.length) show(at);
 });
 function placeHighlight(line, isError) {
@@ -182,6 +184,7 @@ function retrace() {
   let r;
   try { r = trace(el.code.value); } catch (e) { r = { steps: [], error: { message: `Internal error in the dry run: ${e.message}`, line: 0 } }; }
   steps = r.steps;
+  findPausePoints();
   el.error.hidden = !r.error;
   if (r.error) el.error.textContent = r.error.line ? `Line ${r.error.line}: ${r.error.message}` : r.error.message;
   el.scrub.max = Math.max(steps.length - 1, 0);
@@ -327,11 +330,26 @@ function show(i) {
 }
 
 // ---- debugger: the whole run is already traced, so each command just finds the next step to show.
-// A step hits a breakpoint when execution arrives on that line: from another line, or in another call.
-function hits(j) {
-  const s = steps[j], p = steps[j - 1];
-  return !!s && breakpoints.has(s.line) && s.phase !== 'done' && (!p || p.line !== s.line || p.stack.length !== s.stack.length);
+// Like DevTools, a breakpoint pauses once each time a frame arrives on its line. A call made on that line
+// and the return to it belong to the same visit, so `let r = f()` pauses once, not again after f returns.
+function findPausePoints() {
+  pausePoints = new Set();
+  if (!breakpoints.size) return;
+  const lineOf = new Map(); // frame key -> the line that frame is on
+  const frames = st => st.filter(f => f.scopes.length); // a native call's line belongs to the function that made it
+  steps.forEach((s, j) => {
+    const stack = frames(s.stack), prev = frames(steps[j - 1]?.stack || []);
+    const keys = new Set(prev.map(f => f.key)), top = stack.at(-1), prevTop = prev.at(-1);
+    let owner; // the frame this step's line belongs to
+    if (top && !keys.has(top.key)) owner = stack.at(-2); // a call was just pushed: the line is the caller's
+    else if (prevTop && !stack.some(f => f.key === prevTop.key)) owner = prevTop; // a frame just returned: its line
+    else owner = top;
+    if (!owner || s.phase === 'done' || lineOf.get(owner.key) === s.line) return;
+    lineOf.set(owner.key, s.line);
+    if (breakpoints.has(s.line)) pausePoints.add(j);
+  });
 }
+const hits = j => pausePoints.has(j);
 const depth = j => steps[j].stack.filter(f => f.scopes.length).length;
 function seek(stopAt) {
   stop();
@@ -343,11 +361,11 @@ el['d-resume'].onclick = () => seek(hits);
 el['d-into'].onclick = () => { stop(); show(at + 1); };
 el['d-over'].onclick = () => { const d = depth(at); seek(j => depth(j) <= d || hits(j)); };
 el['d-out'].onclick = () => { const d = depth(at); seek(j => depth(j) < d || hits(j)); };
-el['d-clear'].onclick = () => { breakpoints.clear(); gutter(); show(at); };
+el['d-clear'].onclick = () => { breakpoints.clear(); findPausePoints(); gutter(); show(at); };
 
 // ---- playback
 // At 1x each step stays long enough for a beginner to read its note (about 200 words a minute).
-const READ_MS_PER_WORD = 300, MIN_STEP_MS = 2500, MAX_STEP_MS = 8000;
+const READ_MS_PER_WORD = 300, MIN_STEP_MS = 2500, MAX_STEP_MS = 8000, FIRST_MOVE_MS = 1000;
 const delay = () => {
   const words = (steps[at]?.note || '').split(/\s+/).length;
   return Math.min(Math.max(words * READ_MS_PER_WORD, MIN_STEP_MS), MAX_STEP_MS) / Number(el.speed.value);
@@ -367,7 +385,8 @@ function play() {
   if (playing) return stop();
   if (at >= steps.length - 1) show(0);
   setPlayButton(true);
-  playing = setTimeout(tick, delay()); // the current step gets its full reading time too
+  // The current note was already on screen before Play, so move soon: a long first wait looks like Play is broken.
+  playing = setTimeout(tick, Math.min(delay(), FIRST_MOVE_MS));
 }
 el.play.onclick = play;
 el.first.onclick = () => { stop(); show(0); };
