@@ -472,6 +472,13 @@ const heapKind = v => (Array.isArray(v) ? 'array' : v instanceof Fn ? 'function'
 // once this many objects are garbage, and an object that survives this many collections moves to the old generation.
 const GC_GARBAGE_LIMIT = 3, SURVIVALS_TO_OLD = 2;
 
+// Node.js teaching model: libuv's thread pool has 4 threads by default (UV_THREADPOOL_SIZE); a file read takes
+// FILE_MS and a network round trip NET_MS of virtual time. DISK is the pretend file system fs reads from.
+const NODE_THREADS = 4, FILE_MS = 4, NET_MS = 20;
+const DISK = { 'data.txt': 'Hello from the disk', 'config.json': '{"port": 3000}', 'notes.txt': 'libuv reads files on a thread' };
+const nsObj = obj => Object.assign(Object.create(null), obj);
+const qItem = x => ({ key: x.key, label: x.label });
+
 // Hoisting: the var names a body declares, without looking inside nested functions.
 function varNames(stmts, out = []) {
   for (const s of stmts) {
@@ -488,7 +495,8 @@ function varNames(stmts, out = []) {
 
 // ---------------------------------------------------------------- the machine
 class Machine {
-  constructor(maxSteps) {
+  constructor(maxSteps, runtime = 'browser') {
+    this.node = runtime === 'node';
     this.max = maxSteps; this.steps = []; this.out = []; this.stack = [];
     this.timers = []; this.tasks = []; this.micro = [];
     this.clock = 0; this.seq = 0; this.calls = new Map(); this.phase = 'sync'; this.line = 0;
@@ -506,9 +514,11 @@ class Machine {
       })) }),
       setTimeout: b('setTimeout', ([fn, ms = 0, ...rest], line) => this.native('setTimeout', line, () => {
         this.need(fn, 'setTimeout', line);
-        const delay = Math.max(0, Number(ms) || 0), id = ++this.seq;
+        const delay = Math.max(this.node ? 1 : 0, Number(ms) || 0), id = ++this.seq;
         this.timers.push({ key: `t${id}`, fn, args: rest, due: this.clock + delay, order: id, label: `${fnLabel(fn)} · ${delay}ms` });
-        return [id, `setTimeout hands "${fnLabel(fn)}" to the browser's timer (Web APIs) for ${delay}ms and returns at once`];
+        return [id, this.node
+          ? `setTimeout gives "${fnLabel(fn)}" to libuv's timers for ${delay}ms${Number(ms) ? '' : ' (Node turns 0 into 1ms)'} and returns at once`
+          : `setTimeout hands "${fnLabel(fn)}" to the browser's timer (Web APIs) for ${delay}ms and returns at once`];
       })),
       queueMicrotask: b('queueMicrotask', ([fn], line) => this.native('queueMicrotask', line, () => {
         this.need(fn, 'queueMicrotask', line);
@@ -525,6 +535,143 @@ class Machine {
       }),
       NaN: NaN, Infinity: Infinity,
     });
+    if (this.node) this.nodeGlobals(b);
+  }
+
+  // ---- Node.js: process.nextTick, setImmediate, fs and http on top of libuv and the OS
+  nodeGlobals(b) {
+    this.ticks = []; this.immediates = []; this.pollQ = []; this.threadWait = []; this.kernel = []; this.nodePhase = null;
+    this.threads = Array(NODE_THREADS).fill(null);
+    const fs = nsObj({
+      readFile: b('fs.readFile', ([path, a2, a3], line) => this.native('fs.readFile', line, () => {
+        const cb = isFn(a2) ? a2 : a3;
+        this.need(cb, 'fs.readFile', line);
+        const t = this.startThread({ key: `io${++this.seq}`, label: `readFile("${path}") \u2192 ${fnLabel(cb)}`, cb, args: this.fileResult(path) });
+        return [undefined, t
+          ? `fs.readFile hands the work to libuv. Disk reads block, so libuv runs this one on thread-pool thread ${t} of ${NODE_THREADS} (the open, read and close system calls happen there); JavaScript goes on at once`
+          : `fs.readFile: all ${NODE_THREADS} thread-pool threads are busy, so this read waits in libuv's queue for a free thread`];
+      })),
+      readFileSync: b('fs.readFileSync', ([path], line) => this.native('fs.readFileSync', line, () => {
+        const [err, text] = this.fileResult(path);
+        this.clock += FILE_MS;
+        if (err) throw new DryRunError(`ENOENT: no such file or directory, open '${path}'`, line);
+        return [text, `fs.readFileSync blocks the main thread: the open, read and close system calls run right here and JavaScript waits ${FILE_MS}ms. The event loop can do nothing meanwhile`];
+      })),
+    });
+    const http = nsObj({
+      get: b('http.get', ([url, cb], line) => this.native('http.get', line, () => {
+        this.need(cb, 'http.get', line);
+        const res = nsObj({ statusCode: 200, body: `response from ${url}` });
+        this.kernel.push({ key: `io${++this.seq}`, label: `GET ${url} \u2192 ${fnLabel(cb)}`, cb, args: [res], due: this.clock + NET_MS });
+        return [undefined, 'http.get opens a socket. Network I/O does not block, so no thread is used: libuv asks the OS kernel to watch the socket (epoll on Linux, kqueue on macOS, IOCP on Windows) and JavaScript goes on'];
+      })),
+    });
+    Object.assign(this.globals, {
+      process: nsObj({ nextTick: b('process.nextTick', ([fn, ...args], line) => this.native('process.nextTick', line, () => {
+        this.need(fn, 'process.nextTick', line);
+        this.ticks.push({ key: `n${++this.seq}`, label: fnLabel(fn), fn, args });
+        return [undefined, `process.nextTick puts "${fnLabel(fn)}" in the nextTick queue: it runs as soon as the current JavaScript finishes, even before promise callbacks`];
+      })) }),
+      setImmediate: b('setImmediate', ([fn, ...args], line) => this.native('setImmediate', line, () => {
+        this.need(fn, 'setImmediate', line);
+        const id = ++this.seq;
+        this.immediates.push({ key: `i${id}`, label: fnLabel(fn), fn, args });
+        return [id, `setImmediate puts "${fnLabel(fn)}" in the check queue: it runs in the check phase, right after the poll phase`];
+      })),
+      require: b('require', ([name], line) => {
+        if (name === 'fs') return fs;
+        if (name === 'http') return http;
+        throw new DryRunError(`require('${name}') is not available in the dry run (only 'fs' and 'http')`, line);
+      }),
+    });
+  }
+
+  fileResult(path) {
+    return path in DISK ? [null, DISK[path]] : [nsObj({ code: 'ENOENT', message: `no such file or directory, open '${path}'` }), undefined];
+  }
+
+  startThread(op) {
+    const i = this.threads.indexOf(null);
+    if (i < 0) { this.threadWait.push(op); return 0; }
+    this.threads[i] = { ...op, thread: i + 1, done: this.clock + FILE_MS };
+    return i + 1;
+  }
+
+  // Move every thread-pool job and socket that has finished by time `to` into the poll queue, in time order.
+  complete(to) {
+    for (;;) {
+      const events = [
+        ...this.threads.flatMap((t, i) => (t && t.done <= to ? [{ at: t.done, run: () => {
+          this.threads[i] = null;
+          this.pollQ.push(t);
+          const next = this.threadWait.shift();
+          if (next) this.threads[i] = { ...next, thread: i + 1, done: t.done + FILE_MS };
+        } }] : [])),
+        ...this.kernel.filter(k => k.due <= to).map(k => ({ at: k.due, run: () => { this.kernel.splice(this.kernel.indexOf(k), 1); this.pollQ.push(k); } })),
+      ].sort((a, b) => a.at - b.at);
+      if (!events.length) return;
+      events[0].run();
+    }
+  }
+
+  nextEvent() {
+    return Math.min(...this.timers.map(t => t.due), ...this.threads.filter(Boolean).map(t => t.done), ...this.kernel.map(k => k.due));
+  }
+
+  runCallback(item, loop, note) {
+    const fn = item.fn || item.cb, args = item.args || [];
+    const line = fn.node ? fn.node.line : 0;
+    this.phase = loop === 'nextTick' ? 'micro' : 'task';
+    this.pins.push(fn, ...args);
+    this.snap(line, note, { loop });
+    try { this.callFunction(fn, args, line, item.label); } finally { this.pins.length -= 1 + args.length; }
+    this.safePoint();
+  }
+
+  // After each callback Node empties the nextTick queue, then the promise microtasks, until both are empty.
+  drainNode() {
+    do {
+      while (this.ticks.length) this.runCallback(this.ticks.shift(), 'nextTick', 'process.nextTick queue: this callback runs now. Node empties the nextTick queue before any promise microtask');
+      this.drainMicro();
+    } while (this.ticks.length || this.micro.length);
+  }
+
+  // libuv's loop: timers -> (pending) -> poll -> check -> (close), until no timer, I/O or immediate is left.
+  nodeLoop() {
+    this.drainNode();
+    const pending = () => this.timers.length || this.immediates.length || this.pollQ.length || this.threads.some(Boolean) || this.threadWait.length || this.kernel.length;
+    while (pending()) {
+      this.nodePhase = 'timers';
+      for (const t of this.timers.filter(x => x.due <= this.clock).sort((a, b) => a.due - b.due || a.order - b.order)) {
+        this.timers.splice(this.timers.indexOf(t), 1);
+        this.runCallback(t, 'timers', `libuv event loop, timers phase: the ${t.due}ms timer is due, so "${fnLabel(t.fn)}" runs`);
+        this.drainNode();
+      }
+      this.nodePhase = 'poll';
+      this.complete(this.clock);
+      if (!this.pollQ.length && !this.immediates.length) {
+        const next = this.nextEvent();
+        if (next !== Infinity && next > this.clock) {
+          this.phase = 'task';
+          this.snap(0, `Poll phase: nothing is ready, so libuv blocks in the OS (epoll_wait / kqueue / GetQueuedCompletionStatus) until the next timer or I/O event, ${next - this.clock}ms from now. The main thread sleeps and uses no CPU`, { loop: 'poll' });
+          this.clock = next;
+          this.complete(this.clock);
+        }
+      }
+      while (this.pollQ.length) {
+        const io = this.pollQ.shift();
+        this.runCallback(io, 'poll', io.thread
+          ? `Poll phase: thread ${io.thread} has finished ${io.label.split(' \u2192')[0]}, so its callback runs on the main thread`
+          : `Poll phase: the OS kernel reports the socket is readable (the response arrived), so the callback runs on the main thread`);
+        this.drainNode();
+      }
+      this.nodePhase = 'check';
+      for (const im of this.immediates.splice(0)) {
+        this.runCallback(im, 'check', `Check phase: the setImmediate callback "${im.label}" runs`);
+        this.drainNode();
+      }
+    }
+    this.nodePhase = null;
   }
 
   // ---- snapshots
@@ -554,6 +701,11 @@ class Machine {
       webapis: this.timers.map(t => ({ key: t.key, label: t.label, due: t.due })),
       micro: this.micro.map(j => ({ key: j.key, label: j.label })),
       tasks: this.tasks.map(t => ({ key: t.key, label: t.label })),
+      node: this.node ? {
+        phase: this.nodePhase, ticks: this.ticks.map(qItem), immediates: this.immediates.map(qItem), poll: this.pollQ.map(qItem),
+        threads: this.threads.map((t, i) => ({ id: i + 1, busy: t ? t.label : null, until: t ? t.done : null })),
+        waiting: this.threadWait.map(qItem), kernel: this.kernel.map(k => ({ ...qItem(k), due: k.due })),
+      } : null,
       heap: [...this.heap].map(([id, v]) => ({
         id, kind: heapKind(v), label: this.heapLabel(v), shape: isPlain(v) ? this.shapeOf(Object.keys(v)) : null,
         refs: this.heapRefs(v), gen: (this.survived.get(id) || 0) >= SURVIVALS_TO_OLD ? 'old' : 'young', garbage: this.garbage.has(id),
@@ -577,7 +729,9 @@ class Machine {
   reachable() {
     const seen = new Set();
     const todo = [this.globalEnv, ...this.stack.flatMap(f => [...f.envs, f.fn]), ...this.timers.flatMap(t => [t.fn, ...t.args]),
-      ...this.tasks.flatMap(t => [t.fn, ...t.args]), ...this.micro.flatMap(j => j.refs), ...this.pins];
+      ...this.tasks.flatMap(t => [t.fn, ...t.args]), ...this.micro.flatMap(j => j.refs), ...this.pins,
+      ...(this.node ? [...this.ticks, ...this.immediates, ...this.pollQ, ...this.threads.filter(Boolean), ...this.threadWait, ...this.kernel]
+        .flatMap(x => [x.fn || x.cb, ...x.args]) : [])];
     while (todo.length) {
       const v = todo.pop();
       if (!isObj(v) || seen.has(v)) continue;
@@ -1086,17 +1240,21 @@ class Machine {
     this.snap(0, 'Creation phase: the Global Execution Context (GEC) is pushed. Functions are hoisted whole, var starts as undefined, let/const wait in the TDZ.');
     this.runBody(program.body, g);
     this.stack.pop();
-    this.snap(0, 'All synchronous code has run, so the GEC is popped. Now the event loop takes over.', { loop: 'idle' });
-    this.eventLoop();
+    this.snap(0, this.node
+      ? 'All synchronous code has run, so the GEC is popped. Node now runs process.nextTick callbacks, then promise microtasks, then starts the libuv event loop.'
+      : 'All synchronous code has run, so the GEC is popped. Now the event loop takes over.', { loop: 'idle' });
+    if (this.node) this.nodeLoop(); else this.eventLoop();
     this.safePoint('the program is idle, so V8 uses the idle time to collect garbage');
     this.phase = 'done';
-    this.snap(0, 'Done: the call stack, Microtask Queue, Task Queue and Web APIs are all empty.');
+    this.snap(0, this.node
+      ? 'Done: no timer, I/O or callback is left, so the libuv loop exits and the Node.js process ends.'
+      : 'Done: the call stack, Microtask Queue, Task Queue and Web APIs are all empty.');
   }
 }
 
 /** Run `source` and return every step. A problem in the code comes back as `error`, never as a throw. */
-function trace(source, { maxSteps = 2000, ts = false } = {}) {
-  const m = new Machine(maxSteps);
+function trace(source, { maxSteps = 2000, ts = false, runtime = 'browser' } = {}) {
+  const m = new Machine(maxSteps, runtime);
   try {
     const parser = new Parser(source, 1, ts), program = parser.program();
     if (ts) {

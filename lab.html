@@ -16,6 +16,7 @@
   <a class="btn ghost" href="index.html" aria-label="Back to the JSCEP map">&#8249; Map</a>
   <h1>JSCEP <span>Dry Run Lab</span></h1>
   <label class="pick"><span class="sr">Example program</span><select id="sample"></select></label>
+  <label class="pick"><span class="sr">Runtime</span><select id="runtime" title="Where the code runs"><option value="browser">Chrome (browser)</option><option value="node">Node.js</option></select></label>
   <label class="ts-toggle" title="Read the code as TypeScript: tsc erases the types, then the JavaScript runs"><input type="checkbox" id="ts"> TypeScript</label>
   <button id="install" class="btn" hidden>Install app</button>
 </header>
@@ -83,12 +84,34 @@
       <svg id="loop" class="ring" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="18"/><path d="M24 6a18 18 0 0 1 17.6 14.2l3.4-1.6-2.2 8.4-7.2-4.8 3.6-.6A14 14 0 0 0 24 10z"/></svg>
       <p id="loop-text"></p>
     </div>
-    <h2 class="c-web">Web APIs <small>timers waiting</small> <a class="map-link" href="index.html#section=8">Map pe dekho &#8599;</a></h2>
+    <h2 class="c-web"><span id="web-title">Web APIs</span> <small>timers waiting</small> <a class="map-link" href="index.html#section=8">Map pe dekho &#8599;</a></h2>
     <ol id="webapis" class="list chips web" data-empty-text="no timers"></ol>
     <h2 class="c-micro">Microtask Queue <small>promises, queueMicrotask</small></h2>
     <ol id="micro" class="list chips micro" data-empty-text="empty"></ol>
-    <h2 class="c-task">Task Queue <small>timer callbacks</small></h2>
+    <h2 id="task-h" class="c-task">Task Queue <small>timer callbacks</small></h2>
     <ol id="tasks" class="list chips task" data-empty-text="empty"></ol>
+    <div id="node-panel" class="node-panel" hidden>
+      <h2 class="c-node">libuv event loop <small>Node.js: one turn = these phases in order</small></h2>
+      <ol id="phases" class="phases" aria-label="libuv phases">
+        <li data-p="timers">timers</li><li data-p="pending">pending</li><li data-p="poll">poll</li><li data-p="check">check</li><li data-p="close">close</li>
+      </ol>
+      <h2 class="c-tick">nextTick queue <small>runs before promise microtasks</small></h2>
+      <ol id="ticks" class="list chips tick" data-empty-text="empty"></ol>
+      <h2 class="c-poll">Poll queue <small>I/O finished, callback ready</small></h2>
+      <ol id="pollq" class="list chips pollq" data-empty-text="empty"></ol>
+      <h2 class="c-check">Check queue <small>setImmediate</small></h2>
+      <ol id="immediates" class="list chips check" data-empty-text="empty"></ol>
+      <h2 class="c-os">Operating system <small>where the real waiting happens</small></h2>
+      <div class="os-box">
+        <h3>libuv thread pool <small>4 OS threads for file I/O (blocking system calls)</small></h3>
+        <ol id="threads" class="threads"></ol>
+        <ol id="waiting" class="list chips wait" data-empty-text="no job waiting for a thread"></ol>
+      </div>
+      <div class="os-box">
+        <h3>Kernel I/O <small>epoll / kqueue / IOCP watch sockets: no thread needed</small></h3>
+        <ol id="kernel" class="list chips kernel" data-empty-text="no socket being watched"></ol>
+      </div>
+    </div>
     <h2 class="c-out">Console</h2>
     <ol id="console" class="list console" data-empty-text="nothing printed yet"></ol>
   </section>

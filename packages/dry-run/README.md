@@ -85,6 +85,22 @@ TypeScript types ship in `index.d.ts`.
 
 `parse(source, { ts })` and `tokenize(source)` are exported too, for tools that want the syntax tree.
 
+### Node.js runtime: libuv and the OS
+
+`trace(source, { runtime: 'node' })` runs the code the way Node.js would, as a teaching model:
+
+- `process.nextTick` (runs before promise microtasks), `setImmediate`, `setTimeout` (0 becomes 1ms),
+  `require('fs')` with `readFile` / `readFileSync`, and `require('http')` with `get(url, cb)`.
+- libuv's loop goes timers → poll → check until nothing is left (the pending and close phases are not
+  modelled). An idle poll phase blocks in the OS (epoll / kqueue / IOCP) until the next event.
+- File reads run on libuv's thread pool (4 threads, 4ms each; a fifth read waits for a free thread).
+  Sockets use no thread: the OS kernel watches them and reports when the response arrives (20ms).
+  `readFileSync` blocks the main thread instead.
+- Files come from a small pretend disk (`data.txt`, `config.json`, `notes.txt`; anything else is ENOENT),
+  and `http.get` calls back with `{ statusCode: 200, body }` instead of a stream.
+
+Each step then carries `node: { phase, ticks, immediates, poll, threads, waiting, kernel }`.
+
 ### TypeScript
 
 TypeScript is JavaScript plus types, and the types are gone before the code runs. `trace(source, { ts: true })`

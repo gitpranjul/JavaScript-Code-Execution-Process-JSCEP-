@@ -44,7 +44,8 @@ export interface TraceStep {
   /** `compile` is the first step of a TypeScript trace: tsc erasing the types. */
   phase: 'compile' | 'sync' | 'micro' | 'task' | 'done' | 'error';
   /** Set when the event loop itself acted in this step. */
-  loop: 'idle' | 'micro' | 'timer' | 'task' | null;
+  /** What the event loop did in this step. `timers`, `poll`, `check` and `nextTick` only happen in the Node.js runtime. */
+  loop: 'idle' | 'micro' | 'timer' | 'task' | 'nextTick' | 'timers' | 'poll' | 'check' | null;
   /** Virtual clock in ms. */
   clock: number;
   /** Variables of the top frame that changed in this step. */
@@ -62,6 +63,24 @@ export interface TraceStep {
   shapes: HiddenClass[];
   /** Set on the two steps of a garbage collection. */
   gc: TraceGc | null;
+  /** Node.js runtime only (null in the browser runtime): libuv's queues, thread pool and the OS kernel. */
+  node: NodeState | null;
+}
+
+export interface NodeState {
+  /** The libuv phase the loop is in; null before the loop starts and after it ends. */
+  phase: 'timers' | 'poll' | 'check' | null;
+  ticks: TraceQueueItem[];
+  /** setImmediate callbacks waiting for the check phase. */
+  immediates: TraceQueueItem[];
+  /** Finished I/O whose callbacks wait for the poll phase. */
+  poll: TraceQueueItem[];
+  /** libuv's thread pool (4 threads). `until` is the virtual time the job finishes. */
+  threads: { id: number; busy: string | null; until: number | null }[];
+  /** File jobs waiting for a free thread. */
+  waiting: TraceQueueItem[];
+  /** Sockets the OS kernel watches (epoll / kqueue / IOCP); `due` is when the response arrives. */
+  kernel: (TraceQueueItem & { due: number })[];
 }
 
 /** An object in the heap model. Plain objects carry their hidden class. */
@@ -109,6 +128,8 @@ export interface TraceOptions {
   maxSteps?: number;
   /** Read `source` as TypeScript: types are erased (as tsc does), then the JavaScript runs. Nothing type-checks it. */
   ts?: boolean;
+  /** `node` adds process.nextTick, setImmediate, require('fs') and require('http') and runs libuv's event loop. Default `browser`. */
+  runtime?: 'browser' | 'node';
 }
 
 /** One piece of TypeScript that compiling removed. */

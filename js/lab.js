@@ -4,8 +4,8 @@
 const { trace, compileTs } = window.JSCEPDryRun;
 const $ = id => document.getElementById(id);
 const el = Object.fromEntries(['code', 'gutter', 'hl', 'note', 'count', 'scrub', 'stack', 'webapis', 'micro', 'tasks',
-  'console', 'ts', 'compiled', 'js-out', 'erased-sum', 'heap', 'shapes', 'gc-banner', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
-const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code', TS_STORE = 'jscep-lab-ts';
+  'console', 'runtime', 'web-title', 'task-h', 'node-panel', 'phases', 'ticks', 'pollq', 'immediates', 'threads', 'waiting', 'kernel', 'ts', 'compiled', 'js-out', 'erased-sum', 'heap', 'shapes', 'gc-banner', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
+const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code', TS_STORE = 'jscep-lab-ts', RT_STORE = 'jscep-lab-runtime';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 const SAMPLES = [
@@ -104,6 +104,39 @@ const end = { x: 3, y: 4 } as Point;
 const id: Id = 42;
 
 console.log(distance(start, end), id);` },
+  { name: 'Node.js: libuv phases + OS', runtime: 'node', code: `const fs = require('fs');
+const http = require('http');
+
+console.log('1. main script starts');
+
+setTimeout(() => console.log('timers phase: setTimeout'), 0);
+setImmediate(() => console.log('check phase: setImmediate'));
+
+fs.readFile('data.txt', 'utf8', (err, text) => {
+  console.log('poll phase: file read on a thread ->', text);
+});
+
+http.get('http://example.com', res => {
+  console.log('poll phase: socket ready via the OS ->', res.statusCode);
+});
+
+Promise.resolve().then(() => console.log('microtask: promise'));
+process.nextTick(() => console.log('nextTick: before promises'));
+
+console.log('2. main script ends');` },
+  { name: 'Node.js: thread pool (4 threads)', runtime: 'node', code: `const fs = require('fs');
+
+// libuv has 4 threads for file I/O.
+// 5 reads: the 5th waits for a free thread.
+for (let i = 1; i <= 5; i++) {
+  fs.readFile('data.txt', (err, text) => {
+    console.log('read', i, 'done');
+  });
+}
+
+// The sync version blocks the main thread instead.
+const config = fs.readFileSync('config.json');
+console.log('readFileSync gave:', config);` },
   { name: 'Hoisting and the TDZ', code: `console.log(typeof greet);
 console.log(hoisted);
 
@@ -192,6 +225,10 @@ function tsHint() {
   if (el.ts.checked) return '';
   try { return compileTs(el.code.value).erased.length ? '. This looks like TypeScript: switch on "TypeScript" so tsc erases the types first.' : ''; } catch { return ''; }
 }
+function runtimeHint(message) {
+  return el.runtime.value === 'browser' && /^(require|process|setImmediate) is not defined/.test(message)
+    ? '. This is a Node.js API: switch the runtime to Node.js.' : '';
+}
 function syncSampleName() {
   const i = SAMPLES.findIndex(s => s.code === el.code.value);
   el.sample.value = i < 0 ? 'own' : String(i);
@@ -200,11 +237,14 @@ el.sample.addEventListener('change', () => {
   if (el.sample.value === 'own') return;
   el.code.value = SAMPLES[+el.sample.value].code;
   el.ts.checked = !!SAMPLES[+el.sample.value].ts;
+  el.runtime.value = SAMPLES[+el.sample.value].runtime || 'browser';
   localStorage.setItem(STORE, el.code.value);
   localStorage.setItem(TS_STORE, el.ts.checked ? '1' : '');
+  localStorage.setItem(RT_STORE, el.runtime.value);
   gutter(); retrace();
 });
 el.ts.addEventListener('change', () => { localStorage.setItem(TS_STORE, el.ts.checked ? '1' : ''); retrace(); });
+el.runtime.addEventListener('change', () => { localStorage.setItem(RT_STORE, el.runtime.value); retrace(); });
 
 // TypeScript mode: show the JavaScript that tsc's type erasure leaves, line for line.
 function showCompiled() {
@@ -224,11 +264,11 @@ function retrace() {
   stop();
   let r;
   showCompiled();
-  try { r = trace(el.code.value, { ts: el.ts.checked }); } catch (e) { r = { steps: [], error: { message: `Internal error in the dry run: ${e.message}`, line: 0 } }; }
+  try { r = trace(el.code.value, { ts: el.ts.checked, runtime: el.runtime.value }); } catch (e) { r = { steps: [], error: { message: `Internal error in the dry run: ${e.message}`, line: 0 } }; }
   steps = r.steps;
   findPausePoints();
   el.error.hidden = !r.error;
-  if (r.error) el.error.textContent = (r.error.line ? `Line ${r.error.line}: ${r.error.message}` : r.error.message) + tsHint();
+  if (r.error) el.error.textContent = (r.error.line ? `Line ${r.error.line}: ${r.error.message}` : r.error.message) + tsHint() + runtimeHint(r.error.message);
   el.scrub.max = Math.max(steps.length - 1, 0);
   show(0);
 }
@@ -265,6 +305,10 @@ const textList = (box, items, keyOf, text) => renderList(box, items, keyOf, text
 
 const LOOP_TEXT = {
   compile: 'Compile time: nothing runs yet, so the event loop has not started.',
+  nextTick: 'nextTick queue: Node runs these before any promise microtask.',
+  timers: 'libuv timers phase: callbacks of due timers run.',
+  poll: 'libuv poll phase: run finished I/O callbacks, or wait in the OS for the next event.',
+  check: 'libuv check phase: setImmediate callbacks run.',
   sync: 'Running synchronous code. The event loop waits until the call stack is empty.',
   micro: 'Microtask checkpoint: every microtask runs before the next task.',
   timer: 'A timer finished: its callback joins the Task Queue.',
@@ -364,8 +408,9 @@ function show(i) {
 
   const mode = ['error', 'done', 'compile'].includes(s.phase) ? s.phase : s.loop || (s.phase === 'sync' ? 'sync' : 'idle');
   el['loop-text'].textContent = LOOP_TEXT[mode];
-  el.loop.classList.toggle('on', ['micro', 'task', 'timer'].includes(mode));
-  el.loop.classList.toggle('micro', mode === 'micro');
+  el.loop.classList.toggle('on', ['micro', 'task', 'timer', 'nextTick', 'timers', 'poll', 'check'].includes(mode));
+  el.loop.classList.toggle('micro', mode === 'micro' || mode === 'nextTick');
+  showNode(s.node);
 
   el.first.disabled = el.prev.disabled = at === 0;
   el.next.disabled = el.last.disabled = at === steps.length - 1;
@@ -373,6 +418,24 @@ function show(i) {
   el['d-clear'].disabled = !breakpoints.size;
   el['dbg-status'].hidden = !hits(at);
   el['dbg-status'].textContent = `\u23F8 Paused on breakpoint, line ${s.line}`;
+}
+
+// Node.js runtime: libuv's phases and queues, its thread pool and the OS kernel.
+function showNode(n) {
+  el['node-panel'].hidden = !n;
+  el['task-h'].hidden = el.tasks.hidden = !!n;
+  el['web-title'].textContent = n ? 'libuv timers' : 'Web APIs';
+  if (!n) return;
+  for (const li of el.phases.children) li.classList.toggle('on', li.dataset.p === n.phase);
+  textList(el.ticks, n.ticks, t => t.key, t => t.label);
+  textList(el.pollq, n.poll, t => t.key, t => t.label);
+  textList(el.immediates, n.immediates, t => t.key, t => t.label);
+  textList(el.waiting, n.waiting, t => t.key, t => `waiting: ${t.label}`);
+  textList(el.kernel, n.kernel, t => t.key, t => `${t.label} \u00B7 data at ${t.due}ms`);
+  renderList(el.threads, n.threads, t => `th${t.id}`, t => `${t.busy}${t.until}`, t => [
+    h('b', '', `Thread ${t.id}`), h('span', '', t.busy ? `${t.busy} \u00B7 done at ${t.until}ms` : 'idle'),
+  ]);
+  for (const li of el.threads.children) li.classList.toggle('busy', !!n.threads.find(t => `th${t.id}` === li.dataset.key)?.busy);
 }
 
 // ---- debugger: the whole run is already traced, so each command just finds the next step to show.
@@ -453,5 +516,6 @@ const fromHash = location.hash.match(/sample=(\d+)/);
 const linked = fromHash && SAMPLES[+fromHash[1]];
 el.code.value = linked ? linked.code : localStorage.getItem(STORE) || SAMPLES[0].code;
 el.ts.checked = linked ? !!linked.ts : localStorage.getItem(TS_STORE) === '1';
+el.runtime.value = linked ? linked.runtime || 'browser' : localStorage.getItem(RT_STORE) || 'browser';
 gutter(); syncSampleName(); retrace();
 })();

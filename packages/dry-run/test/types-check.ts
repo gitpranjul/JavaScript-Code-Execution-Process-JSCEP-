@@ -10,4 +10,5 @@ const old: string[] = last ? last.heap.filter(o => o.gen === 'old' && !o.garbage
 const freed: string[] = result.steps.flatMap(s => (s.gc?.phase === 'sweep' ? s.gc.ids : []));
 const js: string = compileTs('let a: number = 1;').js;
 const tsSteps = trace('let a: number = 1;', { ts: true }).steps.filter(s => s.phase === 'compile').length;
-export { names, message, old, freed, js, tsSteps };
+const busy: number = trace('', { runtime: 'node' }).steps.reduce((n, s) => n + (s.node ? s.node.threads.filter(t => t.busy).length : 0), 0);
+export { names, message, old, freed, js, tsSteps, busy };
