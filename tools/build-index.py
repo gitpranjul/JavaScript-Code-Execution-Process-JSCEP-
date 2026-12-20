@@ -65,7 +65,7 @@ PATCHES = [
     (OLD_FIT, NEW_FIT),
     ("m.addEventListener('pointerdown',e=>{", "m.addEventListener('pointerdown',e=>{cancelAnimationFrame(tween);"),
     ("m.addEventListener('wheel',e=>{e.preventDefault();", "m.addEventListener('wheel',e=>{e.preventDefault();cancelAnimationFrame(tween);"),
-    ("addEventListener('resize',paint);fit(go.value);", "addEventListener('resize',paint);fit(go.value,true);"),
+    ("addEventListener('resize',paint);fit(go.value);", "addEventListener('resize',paint);{const q=location.hash.match(/section=(\\d+)/);if(q&&go.options[+q[1]])go.selectedIndex=+q[1]}fit(go.value,true);"),
     ("</script></body>", '</script>\n<script src="js/viewer-extras.js"></script>\n<script src="js/pwa.js"></script>\n</body>'),
 ]
 

@@ -1,7 +1,7 @@
 /* JSCEP Dry Run Lab. Colours follow the JSCEP map: navy controls, amber focus, one colour per runtime area. */
 :root {
   --navy: #001a33; --amber: #ffb300; --ink: #13202e; --muted: #5b6b7c; --line: #d9e1ea; --bg: #f4f7fb; --card: #fff;
-  --stack: #7f00ff; --mem: #009999; --web: #e07b00; --micro: #c2185b; --task: #1565c0; --out: #263238; --err: #c62828;
+  --mem: #009999; --web: #e07b00; --micro: #c2185b; --task: #1565c0; --out: #263238; --err: #c62828;
   --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
   --lh: 22px;
   color-scheme: light;
@@ -31,7 +31,7 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4
 .pane h2 { margin: 14px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; display: flex; align-items: baseline; gap: 8px; }
 .pane h2:first-child { margin-top: 0; }
 .pane h2 small { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--muted); font-size: 12px; }
-.c-stack { color: var(--stack); } .c-mem { color: var(--mem); } .c-web { color: var(--web); }
+.c-web { color: var(--web); }
 .c-micro { color: var(--micro); } .c-task { color: var(--task); } .c-out, .c-loop { color: var(--out); }
 
 /* ---- editor: a textarea over a line highlight, with a line-number gutter */
@@ -63,20 +63,33 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4
 @keyframes enter { from { opacity: 0; transform: translateY(-14px) scale(.96); } }
 @keyframes leave { to { opacity: 0; transform: translateX(26px) scale(.95); height: 0; margin: 0; padding: 0; } }
 
-.stack { flex-direction: column-reverse; justify-content: flex-start; min-height: 120px; padding: 8px; border: 2px dashed #7f00ff44; border-radius: 12px; }
-.stack .item { padding: 9px 12px; color: #fff; background: linear-gradient(135deg, #7f00ff, #5a00b5); font: 600 14px var(--mono); box-shadow: 0 2px 6px #7f00ff44; }
-.stack .item:last-child { outline: 3px solid var(--amber); }
-.stack .item.native { background: linear-gradient(135deg, #455a64, #263238); }
-
-.memory .item { border: 1px solid #00999955; background: #f2fbfb; padding: 8px 10px; }
-.memory .frame { font: 700 13px var(--mono); color: var(--mem); margin-bottom: 4px; }
-.memory .scope { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 6px 0 2px; }
-.memory .var { display: flex; gap: 8px; align-items: baseline; font: 13px var(--mono); padding: 2px 4px; border-radius: 5px; }
-.memory .var b { font-weight: 700; }
-.memory .var i { font-style: normal; font-size: 11px; color: var(--muted); }
-.memory .var span { margin-left: auto; text-align: right; word-break: break-word; }
-.memory .var.tdz span { color: #8a6d00; background: repeating-linear-gradient(45deg, #fff3c4, #fff3c4 5px, #ffe79a 5px, #ffe79a 10px); padding: 0 6px; border-radius: 4px; }
-.memory .var.changed { animation: flash 1s ease; }
+/* ---- Call-Stack drawn like the JSCEP map: maroon stack, white environment cards, pink/blue/amber titles, green value box */
+.cs-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.cs-head h2 { margin: 0; color: #00994d; font-size: 18px; text-transform: none; letter-spacing: 0; font-weight: 800; }
+.pane h2 .map-link { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.map-link { font-size: 13px; font-weight: 600; color: var(--task); text-decoration: none; white-space: nowrap; }
+.map-link:hover { text-decoration: underline; }
+.stack { flex-direction: column-reverse; justify-content: flex-start; gap: 8px; min-height: 140px; padding: 8px; border-radius: 16px; background: #6b0f1a; }
+.stack.is-empty::after { color: #ffd6d6; }
+.stack .item { background: #fff; padding: 8px; border-radius: 14px; box-shadow: 0 2px 8px #0005; }
+.stack .item:last-child { outline: 3px solid var(--amber); outline-offset: 2px; }
+.stack .item.native { padding: 6px 10px; background: #e6e6e6; }
+.native-title { font: 600 12px var(--mono); color: #37474f; }
+.env-title { margin: 0 auto 6px; width: fit-content; max-width: 100%; padding: 3px 12px; border: 2px solid #cc00cc; border-radius: 999px; background: #ffcccc;
+  color: #1a1a1a; font-size: 12px; font-weight: 700; text-align: center; }
+.ctx-title { padding: 4px 10px; border-radius: 8px; font-size: 13px; font-weight: 800; text-align: center; }
+.ctx-title.gec { background: linear-gradient(#ffe082, #ffb300); color: #001a66; border: 1px solid #d79b00; }
+.ctx-title.fec { background: #0050ef; color: #fff; font-family: var(--mono); font-size: 12px; }
+.stage { margin: 6px 0; padding: 3px 10px; border-radius: 8px; background: #000099; color: #ffb366; font-size: 11px; font-weight: 700; text-align: center; }
+.ctx-box { padding: 6px; border-radius: 10px; background: #4c0080; }
+.ctx-box-title { margin: 0 auto 6px; width: fit-content; padding: 1px 10px; border-radius: 999px; background: #99ccff; color: #001a33; font-size: 11px; font-weight: 700; }
+.ctx-vars { padding: 6px 8px; border-radius: 8px; background: #0b3d0b; color: #ccff99; font: 13px/1.5 var(--mono); font-variant-ligatures: none; }
+.ctx-vars .var { padding: 0 4px; border-radius: 4px; word-break: break-word; }
+.ctx-vars .var i { font-style: normal; color: #ffb3e6; }
+.ctx-vars .var b { color: #ffd966; font-weight: 700; }
+.ctx-vars .var.tdz span { color: #ff9e80; font-style: italic; }
+.ctx-vars .scope { margin: 4px 0 2px; font: 600 10px system-ui, sans-serif; color: #99ccff; text-transform: uppercase; letter-spacing: .06em; }
+.ctx-vars .var.changed { animation: flash 1s ease; }
 @keyframes flash { from { background: #ffb30088; } }
 
 .chips { flex-direction: row; flex-wrap: wrap; }

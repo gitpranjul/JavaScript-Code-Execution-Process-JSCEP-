@@ -5378,7 +5378,7 @@ const step=d=>{go.selectedIndex=(go.selectedIndex+d+go.length)%go.length;fit(go.
 go.onchange=()=>fit(go.value);document.getElementById('prev').onclick=()=>step(-1);document.getElementById('next').onclick=()=>step(1);
 document.getElementById('in').onclick=()=>mid(.65);document.getElementById('out').onclick=()=>mid(1/.65);
 addEventListener('keydown',e=>{if(e.target===go)return;const k={'+':()=>mid(.65),'=':()=>mid(.65),'-':()=>mid(1/.65),'0':()=>fit(go.options[0].value),ArrowLeft:()=>{x-=90*s;paint()},ArrowRight:()=>{x+=90*s;paint()},ArrowUp:()=>{y-=90*s;paint()},ArrowDown:()=>{y+=90*s;paint()}}[e.key];if(k){e.preventDefault();k()}});
-addEventListener('resize',paint);fit(go.value,true);
+addEventListener('resize',paint);{const q=location.hash.match(/section=(\d+)/);if(q&&go.options[+q[1]])go.selectedIndex=+q[1]}fit(go.value,true);
 </script>
 <script src="js/viewer-extras.js"></script>
 <script src="js/pwa.js"></script>

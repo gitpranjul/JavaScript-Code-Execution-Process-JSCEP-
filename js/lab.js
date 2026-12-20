@@ -3,7 +3,7 @@
 'use strict';
 const { trace } = window.JSCEPDryRun;
 const $ = id => document.getElementById(id);
-const el = Object.fromEntries(['code', 'gutter', 'hl', 'note', 'count', 'scrub', 'stack', 'memory', 'webapis', 'micro', 'tasks',
+const el = Object.fromEntries(['code', 'gutter', 'hl', 'note', 'count', 'scrub', 'stack', 'webapis', 'micro', 'tasks',
   'console', 'loop', 'loop-text', 'error', 'play', 'speed', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
 const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -186,15 +186,30 @@ const LOOP_TEXT = {
   error: 'Stopped by an error.',
 };
 
-function memoryRows(f, changed) {
-  const rows = [h('div', 'frame', f.name)];
+// One variable in the diagram's notation: `let val1--> uninitialized;`, `addNum(){}--> definition (stored in Heap);`
+function varLine(v, changed) {
+  const cls = `var${v.tdz ? ' tdz' : ''}${changed.includes(v.name) ? ' changed' : ''}`;
+  if (v.kind === 'function') return h('div', cls, h('b', '', `${v.name}(){}`), '--> ', h('span', '', 'definition (stored in Heap)'), ';');
+  const kind = v.kind === 'param' ? '' : `${v.kind} `;
+  return h('div', cls, h('i', '', kind), h('b', '', v.name), '--> ', h('span', '', v.tdz ? 'uninitialized' : v.value), ';');
+}
+
+// A context drawn like the JSCEP map's Call-Stack section. Stage 1 = the step it was pushed (creation), 2 = after.
+function contextCard(f, stage, changed) {
+  if (!f.scopes.length) return [h('div', 'native-title', `${f.name}: built-in function, no execution context of its own`)];
+  const global = f.name.startsWith('Global');
+  const box = h('div', 'ctx-vars');
   f.scopes.forEach((sc, n) => {
-    if (n) rows.push(h('div', 'scope', `${sc.label} scope`));
-    for (const v of sc.vars) {
-      rows.push(h('div', `var${v.tdz ? ' tdz' : ''}${changed.includes(v.name) ? ' changed' : ''}`, h('b', '', v.name), h('i', '', v.kind), h('span', '', v.value)));
-    }
+    if (n) box.append(h('div', 'scope', `${sc.label} scope`));
+    for (const v of sc.vars) box.append(varLine(v, changed));
   });
-  return rows;
+  if (!box.childElementCount) box.append(h('div', 'scope', 'no variables'));
+  return [
+    h('div', 'env-title', global ? 'Global Execution / Global Code Environment' : 'Function Execution Environment'),
+    h('div', `ctx-title ${global ? 'gec' : 'fec'}`, global ? 'Global Execution Context (GEC)' : `Function Execution Context (FEC): ${f.name}`),
+    h('div', 'stage', stage === 1 ? 'Stage-1 \u2192 Creation phase (memory, hoisting)' : 'Stage-2 \u2192 Execution phase (code runs line by line)'),
+    h('div', 'ctx-box', h('div', 'ctx-box-title', stage === 1 ? 'Context initialization: TDZ state' : 'Values now'), box),
+  ];
 }
 
 function show(i) {
@@ -207,12 +222,11 @@ function show(i) {
   el.note.className = `note ${s.loop === 'micro' ? 'micro' : s.loop === 'task' || s.loop === 'timer' ? 'task' : s.phase}`;
   placeHighlight(s.line, s.phase === 'error');
 
-  textList(el.stack, s.stack, f => f.key, f => f.name);
-  for (const li of el.stack.children) li.classList.toggle('native', !s.stack.find(f => f.key === li.dataset.key)?.scopes.length);
-
-  const frames = s.stack.filter(f => f.scopes.length).reverse();
+  const before = new Set((steps[at - 1]?.stack || []).map(f => f.key));
+  const stageOf = f => (before.has(f.key) ? 2 : 1);
   const changedFor = f => (f === top ? s.changed : []);
-  renderList(el.memory, frames, f => f.key, f => JSON.stringify([f.scopes, changedFor(f)]), f => memoryRows(f, changedFor(f)));
+  renderList(el.stack, s.stack, f => f.key, f => JSON.stringify([stageOf(f), f.scopes, changedFor(f)]), f => contextCard(f, stageOf(f), changedFor(f)));
+  for (const li of el.stack.children) li.classList.toggle('native', !s.stack.find(f => f.key === li.dataset.key)?.scopes.length);
 
   textList(el.webapis, s.webapis, t => t.key, t => `\u23F1 ${t.label}`);
   textList(el.micro, s.micro, t => t.key, t => t.label);

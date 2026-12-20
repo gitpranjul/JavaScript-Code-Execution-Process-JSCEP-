@@ -45,20 +45,21 @@
     <p id="note" class="note" aria-live="polite"></p>
   </section>
 
-  <section class="pane" aria-labelledby="stack-h">
-    <h2 id="stack-h" class="c-stack">Call Stack <small>top runs now</small></h2>
-    <ol id="stack" class="list stack" data-empty-text="empty"></ol>
-    <h2 class="c-mem">Memory <small>execution contexts</small></h2>
-    <ol id="memory" class="list memory" data-empty-text="nothing in memory"></ol>
+  <section class="pane cs-pane" aria-labelledby="stack-h">
+    <div class="cs-head">
+      <h2 id="stack-h">Call-Stack <small>LIFO: the top context runs now</small></h2>
+      <a class="map-link" href="index.html#section=5">Map pe dekho &#8599;</a>
+    </div>
+    <ol id="stack" class="list stack" data-empty-text="empty: nothing is running"></ol>
   </section>
 
   <section class="pane" aria-labelledby="loop-h">
-    <h2 id="loop-h" class="c-loop">Event Loop</h2>
+    <h2 id="loop-h" class="c-loop">Event Loop <a class="map-link" href="index.html#section=7">Map pe dekho &#8599;</a></h2>
     <div class="loop">
       <svg id="loop" class="ring" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="18"/><path d="M24 6a18 18 0 0 1 17.6 14.2l3.4-1.6-2.2 8.4-7.2-4.8 3.6-.6A14 14 0 0 0 24 10z"/></svg>
       <p id="loop-text"></p>
     </div>
-    <h2 class="c-web">Web APIs <small>timers waiting</small></h2>
+    <h2 class="c-web">Web APIs <small>timers waiting</small> <a class="map-link" href="index.html#section=8">Map pe dekho &#8599;</a></h2>
     <ol id="webapis" class="list chips web" data-empty-text="no timers"></ol>
     <h2 class="c-micro">Microtask Queue <small>promises, queueMicrotask</small></h2>
     <ol id="micro" class="list chips micro" data-empty-text="empty"></ol>
