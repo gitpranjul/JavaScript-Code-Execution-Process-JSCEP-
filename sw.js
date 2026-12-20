@@ -1,7 +1,7 @@
 /* JSCEP service worker: keeps the app working offline.
-   Pages: network first (so updates show), cached copy when offline. Other files: cached copy, refreshed in the
-   background. Bump VERSION when you add or rename a file in FILES. */
-const VERSION = 'jscep-v9';
+   Every file: network first (so updates show), cached copy when offline. Bump VERSION when you add or
+   rename a file in FILES. */
+const VERSION = 'jscep-v10';
 const FILES = [
   './', 'index.html', 'lab.html', 'manifest.webmanifest',
   'css/lab.css', 'packages/dry-run/dry-run.js', 'js/lab.js', 'js/pwa.js', 'js/viewer-extras.js',
@@ -21,19 +21,11 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then(res => {
-      const copy = res.clone();
-      caches.open(VERSION).then(c => c.put(req, copy));
-      return res;
-    }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
-    return;
-  }
-  // Cached copy now, fresh copy into the cache for next time (so small fixes arrive without a VERSION bump).
-  e.respondWith(caches.open(VERSION).then(async cache => {
-    const hit = await cache.match(req);
-    const fresh = fetch(req).then(res => { if (res.ok) cache.put(req, res.clone()); return res; });
-    if (hit) { e.waitUntil(fresh.catch(() => {})); return hit; }
-    return fresh;
-  }));
+  // Network first for every file, cache only when offline: a page and its scripts then always come from the
+  // same version. (Cache-first scripts under a network-first page mixed new HTML with old JS after an update.)
+  e.respondWith(fetch(req).then(res => {
+    if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(VERSION).then(c => c.put(req, copy))); }
+    return res;
+  }).catch(() => caches.match(req, { ignoreSearch: true })
+    .then(r => r || (req.mode === 'navigate' ? caches.match('index.html') : Response.error()))));
 });
