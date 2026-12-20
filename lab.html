@@ -18,6 +18,7 @@
   <label class="pick"><span class="sr">Example program</span><select id="sample"></select></label>
   <label class="pick"><span class="sr">Runtime</span><select id="runtime" title="Where the code runs"><option value="browser">Chrome (browser)</option><option value="node">Node.js</option></select></label>
   <label class="pick"><span class="sr">Operating system</span><select id="os" title="The OS the process runs on"><option value="linux">Linux</option><option value="mac">macOS</option><option value="windows">Windows</option></select></label>
+  <label class="pick"><span class="sr">CPU architecture</span><select id="arch" title="The CPU the machine code runs on"><option value="x64">x86-64</option><option value="arm64">ARM64</option></select></label>
   <label class="ts-toggle" title="Read the code as TypeScript: tsc erases the types, then the JavaScript runs"><input type="checkbox" id="ts"> TypeScript</label>
   <button id="install" class="btn" hidden>Install app</button>
 </header>
@@ -82,6 +83,12 @@
   <section class="pane" aria-labelledby="loop-h">
     <h2 class="c-boot">Process start <small id="boot-os"></small></h2>
     <ol id="boot" class="boot" aria-label="How the OS starts the program"></ol>
+    <h2 class="c-cpu">CPU <small id="cpu-arch"></small></h2>
+    <div class="cpu-box" aria-live="polite">
+      <p class="cpu-sp"><code id="cpu-sp"></code> <span id="cpu-frames"></span></p>
+      <p class="cpu-instr"><code id="cpu-instr"></code> <span id="cpu-explain"></span></p>
+      <p class="cpu-note">JavaScript becomes V8 bytecode, the same on every CPU; the interpreter and JIT run it as <span id="cpu-name"></span> machine code.</p>
+    </div>
     <h2 id="loop-h" class="c-loop">Event Loop <a class="map-link" href="index.html#section=7">Map pe dekho &#8599;</a></h2>
     <div class="loop">
       <svg id="loop" class="ring" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="18"/><path d="M24 6a18 18 0 0 1 17.6 14.2l3.4-1.6-2.2 8.4-7.2-4.8 3.6-.6A14 14 0 0 0 24 10z"/></svg>

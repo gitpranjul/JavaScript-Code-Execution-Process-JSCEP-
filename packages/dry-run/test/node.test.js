@@ -79,3 +79,16 @@ test('os: boot steps and the OS\'s own I/O mechanism', () => {
   assert.equal(trace('1;').steps[0].boot, null);
   assert.throws(() => trace('1;', { os: 'dos' }), /os must be/);
 });
+
+test('arch: calls, returns and system-call instructions per CPU', () => {
+  const src = 'function f() { return 1; } f(); console.log(2);';
+  const instrs = (os, arch) => trace(src, { runtime: 'node', os, arch }).steps.map(s => s.cpu.instr).filter(Boolean);
+  assert.ok(instrs('linux', 'x64').includes('call') && instrs('linux', 'x64').includes('syscall'));
+  assert.ok(instrs('linux', 'arm64').includes('bl') && instrs('linux', 'arm64').includes('svc #0'));
+  assert.ok(instrs('mac', 'arm64').includes('svc #0x80'));
+  const write = trace(src, { runtime: 'node', os: 'linux', arch: 'arm64' }).steps.find(s => s.cpu.instr === 'svc #0');
+  assert.match(write.cpu.explain, /x8 = 64 \(write\)/);
+  assert.ok(!trace(src, { os: 'linux', arch: 'x64' }).steps.some(s => s.cpu.instr === 'syscall'), 'a browser tab makes no syscall');
+  assert.equal(trace(src).steps[0].cpu, null);
+  assert.throws(() => trace('1;', { arch: 'mips' }), /arch must be/);
+});

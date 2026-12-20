@@ -4,8 +4,8 @@
 const { trace, compileTs } = window.JSCEPDryRun;
 const $ = id => document.getElementById(id);
 const el = Object.fromEntries(['code', 'gutter', 'hl', 'note', 'count', 'scrub', 'stack', 'webapis', 'micro', 'tasks',
-  'console', 'runtime', 'os', 'boot', 'boot-os', 'poller', 'web-title', 'task-h', 'node-panel', 'phases', 'ticks', 'pollq', 'immediates', 'threads', 'waiting', 'kernel', 'ts', 'compiled', 'js-out', 'erased-sum', 'heap', 'shapes', 'gc-banner', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
-const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code', TS_STORE = 'jscep-lab-ts', RT_STORE = 'jscep-lab-runtime', OS_STORE = 'jscep-lab-os';
+  'console', 'runtime', 'os', 'boot', 'boot-os', 'poller', 'arch', 'cpu-arch', 'cpu-sp', 'cpu-frames', 'cpu-instr', 'cpu-explain', 'cpu-name', 'web-title', 'task-h', 'node-panel', 'phases', 'ticks', 'pollq', 'immediates', 'threads', 'waiting', 'kernel', 'ts', 'compiled', 'js-out', 'erased-sum', 'heap', 'shapes', 'gc-banner', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
+const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code', TS_STORE = 'jscep-lab-ts', RT_STORE = 'jscep-lab-runtime', OS_STORE = 'jscep-lab-os', ARCH_STORE = 'jscep-lab-arch';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 const SAMPLES = [
@@ -246,6 +246,7 @@ el.sample.addEventListener('change', () => {
 el.ts.addEventListener('change', () => { localStorage.setItem(TS_STORE, el.ts.checked ? '1' : ''); retrace(); });
 el.runtime.addEventListener('change', () => { localStorage.setItem(RT_STORE, el.runtime.value); retrace(); });
 el.os.addEventListener('change', () => { localStorage.setItem(OS_STORE, el.os.value); retrace(); });
+el.arch.addEventListener('change', () => { localStorage.setItem(ARCH_STORE, el.arch.value); retrace(); });
 
 // TypeScript mode: show the JavaScript that tsc's type erasure leaves, line for line.
 function showCompiled() {
@@ -265,7 +266,7 @@ function retrace() {
   stop();
   let r;
   showCompiled();
-  try { r = trace(el.code.value, { ts: el.ts.checked, runtime: el.runtime.value, os: el.os.value }); } catch (e) { r = { steps: [], error: { message: `Internal error in the dry run: ${e.message}`, line: 0 } }; }
+  try { r = trace(el.code.value, { ts: el.ts.checked, runtime: el.runtime.value, os: el.os.value, arch: el.arch.value }); } catch (e) { r = { steps: [], error: { message: `Internal error in the dry run: ${e.message}`, line: 0 } }; }
   steps = r.steps;
   findPausePoints();
   el.error.hidden = !r.error;
@@ -414,6 +415,7 @@ function show(i) {
   el.loop.classList.toggle('micro', mode === 'micro' || mode === 'nextTick');
   showNode(s.node);
   showBoot(s.boot);
+  showCpu(s.cpu);
 
   el.first.disabled = el.prev.disabled = at === 0;
   el.next.disabled = el.last.disabled = at === steps.length - 1;
@@ -430,6 +432,17 @@ function showBoot(b) {
   const labels = b ? b.stages.join('|') : '';
   if (el.boot.dataset.sig !== labels) { el.boot.replaceChildren(...(b ? b.stages.map(label => h('li', '', label)) : [])); el.boot.dataset.sig = labels; }
   [...el.boot.children].forEach((li, i) => { li.classList.toggle('on', b && i === b.at); li.classList.toggle('done', b && i < b.at); });
+}
+
+// CPU: the machine stack and the instruction that led to this step.
+function showCpu(c) {
+  el['cpu-arch'].textContent = c ? `${c.arch}: ${c.regs}` : '';
+  el['cpu-name'].textContent = c ? c.arch : '';
+  el['cpu-sp'].textContent = c ? c.sp : '';
+  el['cpu-frames'].textContent = c ? `${c.frames} frame${c.frames === 1 ? '' : 's'} on the machine stack (it grows down)` : '';
+  el['cpu-instr'].textContent = c && c.instr ? c.instr : '';
+  el['cpu-instr'].hidden = !(c && c.instr);
+  el['cpu-explain'].textContent = c && c.explain ? c.explain : 'no call, return or system call in this step';
 }
 
 // Node.js runtime: libuv's phases and queues, its thread pool and the OS kernel.
@@ -530,6 +543,7 @@ el.code.value = linked ? linked.code : localStorage.getItem(STORE) || SAMPLES[0]
 el.ts.checked = linked ? !!linked.ts : localStorage.getItem(TS_STORE) === '1';
 el.runtime.value = linked ? linked.runtime || 'browser' : localStorage.getItem(RT_STORE) || 'browser';
 // first visit: the OS this browser runs on
+el.arch.value = localStorage.getItem(ARCH_STORE) || (/Mac/.test(navigator.platform) ? 'arm64' : 'x64'); // most Macs are Apple silicon now
 el.os.value = localStorage.getItem(OS_STORE) || (/Win/.test(navigator.platform) ? 'windows' : /Mac/.test(navigator.platform) ? 'mac' : 'linux');
 gutter(); syncSampleName(); retrace();
 })();

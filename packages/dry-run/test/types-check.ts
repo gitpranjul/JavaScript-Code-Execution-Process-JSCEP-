@@ -12,4 +12,5 @@ const js: string = compileTs('let a: number = 1;').js;
 const tsSteps = trace('let a: number = 1;', { ts: true }).steps.filter(s => s.phase === 'compile').length;
 const busy: number = trace('', { runtime: 'node' }).steps.reduce((n, s) => n + (s.node ? s.node.threads.filter(t => t.busy).length : 0), 0);
 const stages: string[] = trace('', { os: 'windows' }).steps[0].boot?.stages ?? [];
-export { stages, names, message, old, freed, js, tsSteps, busy };
+const instrs = trace('console.log(1);', { runtime: 'node', os: 'linux', arch: 'arm64' }).steps.map(s => s.cpu?.instr ?? null);
+export { instrs, stages, names, message, old, freed, js, tsSteps, busy };

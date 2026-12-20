@@ -67,6 +67,22 @@ export interface TraceStep {
   node: NodeState | null;
   /** Set on every step when an `os` is chosen: the process-start stages and which one this step is in. */
   boot: BootState | null;
+  /** Set when an `arch` is chosen: what the CPU did to reach this step. */
+  cpu: CpuState | null;
+}
+
+export interface CpuState {
+  /** 'x86-64' or 'ARM64 (AArch64)'. */
+  arch: string;
+  /** Stack-pointer and program-counter register names. */
+  sp: string;
+  pc: string;
+  regs: string;
+  /** Frames on the machine stack (the call stack's depth). */
+  frames: number;
+  /** The instruction that led here (call/bl, ret, syscall/svc), or null. */
+  instr: string | null;
+  explain: string | null;
 }
 
 export interface BootState {
@@ -145,6 +161,8 @@ export interface TraceOptions {
   runtime?: 'browser' | 'node';
   /** Show how this OS starts the process (boot steps) and name its own system calls and I/O mechanism. Default: none. */
   os?: 'linux' | 'mac' | 'windows' | null;
+  /** Show the CPU's side: calls, returns and system-call instructions for this architecture. Default: none. */
+  arch?: 'x64' | 'arm64' | null;
 }
 
 /** One piece of TypeScript that compiling removed. */

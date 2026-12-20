@@ -119,6 +119,22 @@ Browser runtime: the stages are the tab's renderer process, its sandbox and V8 +
 `ts: true` a `tsc: TS → JS` stage comes before the run. Every step then has
 `boot: { os, poller, stages, at }`. A teaching summary: real process start-up has many more steps.
 
+### CPU architectures: x86-64 and ARM64
+
+V8 compiles JavaScript to bytecode that is the same on every CPU; the interpreter, the JIT's output and every
+call are machine code for one architecture. `trace(source, { arch: 'x64' | 'arm64', os })` gives each step
+`cpu: { arch, sp, pc, regs, frames, instr, explain }`: the instruction that led to it.
+
+| | x86-64 | ARM64 |
+|---|---|---|
+| call / return | `call` pushes the return address; `ret` pops it | `bl` puts it in x30; `ret` jumps to x30 |
+| system call (Linux) | `syscall`, number in rax (write = 1) | `svc #0`, number in x8 (write = 64) |
+| system call (macOS) | `syscall`, rax = 0x2000004 for write | `svc #0x80`, x16 = 4 for write |
+| Windows | `syscall` inside ntdll.dll (numbers change per build) | `svc` inside ntdll.dll |
+
+In the Node.js runtime `console.log` is a write, `readFileSync` a read and an idle poll phase a wait
+(epoll_wait, epoll_pwait on ARM64 Linux, kevent, NtRemoveIoCompletionEx). A sandboxed browser tab makes none.
+
 ### TypeScript
 
 TypeScript is JavaScript plus types, and the types are gone before the code runs. `trace(source, { ts: true })`

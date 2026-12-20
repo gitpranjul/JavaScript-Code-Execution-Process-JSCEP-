@@ -11,8 +11,8 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4
 [hidden] { display: none !important; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
-.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--navy); color: #fff; }
-.top h1 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: .02em; flex: 1; }
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 10px 16px; background: var(--navy); color: #fff; }
+.top h1 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: .02em; flex: 1 1 auto; white-space: nowrap; }
 .top h1 span { color: var(--amber); font-weight: 600; }
 .top select { height: 40px; max-width: 46vw; border-radius: 10px; border: 0; padding: 0 10px; font: inherit; background: #fff; color: var(--ink); }
 
@@ -130,6 +130,11 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4
 .phases li.on { background: #3c873a; color: #fff; box-shadow: 0 0 0 3px #3c873a44; }
 /* ---- process start: OS stages before the first line runs */
 .c-boot { color: #5d4037; }
+.c-cpu { color: #283593; }
+.cpu-box { border: 1px solid #28359333; border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; background: #f3f4fb; font-size: 13px; }
+.cpu-box p { margin: 0 0 6px; }
+.cpu-box code { font: 700 12px var(--mono); background: #283593; color: #fff; padding: 2px 7px; border-radius: 6px; }
+.cpu-box .cpu-note { margin: 0; color: var(--muted); font-size: 12px; }
 .note.boot { border-left-color: #5d4037; background: #f6efe9; }
 .boot { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 10px; padding: 0; counter-reset: b; }
 .boot li { counter-increment: b; padding: 4px 9px; border-radius: 8px; background: #f3eeea; color: var(--muted); font: 600 12px var(--mono); transition: background .3s, color .3s; }
@@ -198,7 +203,7 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4
 @media (max-width: 1100px) { .lab { grid-template-columns: 1fr 1fr; } .code-pane { grid-column: 1 / -1; } }
 @media (max-width: 700px) {
   .lab { grid-template-columns: 1fr; padding: 10px; gap: 10px; }
-  .top { flex-wrap: wrap; } .top h1 { font-size: 16px; }
+  .top { flex-wrap: wrap; position: static; } .top h1 { font-size: 16px; }
   .editor { height: 38vh; }
   .controls { position: sticky; bottom: 0; background: var(--card); padding: 8px 0; z-index: 2; }
 }

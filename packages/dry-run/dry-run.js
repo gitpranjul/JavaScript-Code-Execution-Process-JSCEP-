@@ -500,13 +500,44 @@ const OSES = {
   },
 };
 
+// The CPU under the same JavaScript. V8 turns JS into bytecode that is the same on every CPU; its interpreter,
+// its JIT output and every call and system call are machine code for one architecture.
+const ARCHES = {
+  x64: {
+    name: 'x86-64', sp: 'rsp', pc: 'rip', regs: '16 general 64-bit registers (rax … r15)',
+    call: 'call', callNote: 'call pushes the return address onto the stack (rsp goes down 8 bytes) and jumps to the function',
+    retNote: 'ret pops the return address off the stack into rip and jumps back',
+  },
+  arm64: {
+    name: 'ARM64 (AArch64)', sp: 'sp', pc: 'pc', regs: '31 general 64-bit registers (x0 … x30)',
+    call: 'bl', callNote: 'bl puts the return address in the link register x30 and jumps; the new frame then saves x29 and x30 on the stack',
+    retNote: 'ret jumps back to the address in x30',
+  },
+};
+// System calls: the instruction, the register that holds the call number, and the numbers this model uses.
+// Windows numbers change with every build, so programs go through ntdll.dll and only its function names are shown.
+const SYSCALLS = {
+  linux: {
+    x64: { instr: 'syscall', reg: 'rax', write: ['write', 1], read: ['read', 0], wait: ['epoll_wait', 232] },
+    arm64: { instr: 'svc #0', reg: 'x8', write: ['write', 64], read: ['read', 63], wait: ['epoll_pwait', 22] },
+  },
+  mac: {
+    x64: { instr: 'syscall', reg: 'rax', write: ['write', '0x2000004'], read: ['read', '0x2000003'], wait: ['kevent', '0x200016b'] },
+    arm64: { instr: 'svc #0x80', reg: 'x16', write: ['write', 4], read: ['read', 3], wait: ['kevent', 363] },
+  },
+  windows: {
+    x64: { instr: 'syscall', reg: 'rax', write: ['NtWriteFile (stdout as a pipe or file)'], read: ['NtReadFile'], wait: ['NtRemoveIoCompletionEx'] },
+    arm64: { instr: 'svc', reg: null, write: ['NtWriteFile (stdout as a pipe or file)'], read: ['NtReadFile'], wait: ['NtRemoveIoCompletionEx'] },
+  },
+};
+
 // The process-start stages shown before the program runs: [label, note] pairs.
-function bootStages(o, node, ts) {
+function bootStages(o, node, ts, cpu) {
   const file = `app.${ts ? 'ts' : 'js'}`;
   const tsStage = ts ? [['tsc: TS \u2192 JS', null]] : []; // its note is the compile step's own
   return node ? [
     [`Shell \u2192 ${o.spawn}`, `You type "node ${file}". The shell asks the ${o.name} kernel to start a new process with ${o.spawn}: it gets its own process id and its own virtual memory.`],
-    [`Load ${o.binary}`, `The kernel maps the ${o.exe} program file (${o.binary} format) into that memory, and ${o.loader} links the shared libraries it needs (${o.libs}).`],
+    [`Load ${o.binary}`, `The kernel maps the ${o.exe} program file (${o.binary} format${cpu ? `, ${cpu.name} machine code` : ''}) into that memory, and ${o.loader} links the shared libraries it needs (${o.libs}).`],
     ['Start V8 + libuv', `node's main() starts V8 (its heap and isolate) on the main thread and libuv's event loop, which will wait for I/O with ${o.poller}. libuv makes its 4 thread-pool threads (${o.threads}) only when the first job needs them.`],
     ...tsStage,
     [`Run ${file}`, null],
@@ -538,9 +569,11 @@ function varNames(stmts, out = []) {
 
 // ---------------------------------------------------------------- the machine
 class Machine {
-  constructor(maxSteps, runtime = 'browser', os = null) {
+  constructor(maxSteps, runtime = 'browser', os = null, arch = null) {
     this.node = runtime === 'node';
     this.os = OSES[os] || OSES.generic;
+    this.arch = ARCHES[arch] || null; this.sys = os && arch ? SYSCALLS[os][arch] : null;
+    this.depth = 0; this.pendingSys = null;
     this.max = maxSteps; this.steps = []; this.out = []; this.stack = [];
     this.timers = []; this.tasks = []; this.micro = [];
     this.clock = 0; this.seq = 0; this.calls = new Map(); this.phase = 'sync'; this.line = 0;
@@ -554,6 +587,7 @@ class Machine {
       console: ns({ log: b('console.log', (args, line) => this.native('console.log', line, () => {
         const text = args.map(v => (typeof v === 'string' ? v : this.fmt(v))).join(' ');
         this.out.push(text);
+        if (this.node) this.pendingSys = ['write', 'console.log writes to stdout'];
         return [undefined, `console.log is pushed, prints "${text}" and is popped`];
       })) }),
       setTimeout: b('setTimeout', ([fn, ms = 0, ...rest], line) => this.native('setTimeout', line, () => {
@@ -598,6 +632,7 @@ class Machine {
       readFileSync: b('fs.readFileSync', ([path], line) => this.native('fs.readFileSync', line, () => {
         const [err, text] = this.fileResult(path);
         this.clock += FILE_MS;
+        this.pendingSys = ['read', 'readFileSync reads the file on the main thread'];
         if (err) throw new DryRunError(`ENOENT: no such file or directory, open '${path}'`, line);
         return [text, `fs.readFileSync blocks the main thread: the ${this.os.file} run right here and JavaScript waits ${FILE_MS}ms. The event loop can do nothing meanwhile`];
       })),
@@ -697,6 +732,7 @@ class Machine {
         const next = this.nextEvent();
         if (next !== Infinity && next > this.clock) {
           this.phase = 'task';
+          this.pendingSys = ['wait', 'the main thread sleeps in the kernel'];
           this.snap(0, `Poll phase: nothing is ready, so libuv blocks in the OS (${this.os.wait}) until the next timer or I/O event, ${next - this.clock}ms from now. The main thread sleeps and uses no CPU`, { loop: 'poll' });
           this.clock = next;
           this.complete(this.clock);
@@ -757,7 +793,25 @@ class Machine {
         refs: this.heapRefs(v), gen: (this.survived.get(id) || 0) >= SURVIVALS_TO_OLD ? 'old' : 'young', garbage: this.garbage.has(id),
       })),
       shapes: [...this.shapes.values()].map(c => ({ id: c.id, props: c.props.slice(), parent: c.parent })),
+      cpu: this.cpuState(),
     });
+  }
+
+  // What the CPU did to get from the last step to this one: a call, a return or a system call.
+  cpuState() {
+    const depth = this.stack.length, prev = this.depth, sys = this.pendingSys, a = this.arch;
+    this.depth = depth; this.pendingSys = null;
+    if (!a) return null;
+    let instr = null, explain = null;
+    if (sys && this.sys) {
+      const [name, num] = this.sys[sys[0]];
+      instr = this.sys.instr;
+      explain = num === undefined
+        ? `${sys[1]}: ${name} in ntdll.dll runs ${instr}, the CPU switches to kernel mode and Windows does the work (its call numbers change with every build)`
+        : `${sys[1]}: ${this.sys.reg} = ${num} (${name}), then ${instr} switches the CPU to kernel mode and the kernel does the work`;
+    } else if (depth > prev) { instr = a.call; explain = a.callNote; }
+    else if (depth < prev) { instr = 'ret'; explain = a.retNote; }
+    return { arch: a.name, sp: a.sp, pc: a.pc, regs: a.regs, frames: depth, instr, explain };
   }
 
   // ---- heap, hidden classes and garbage collection (a teaching model of V8)
@@ -1299,12 +1353,13 @@ class Machine {
 }
 
 /** Run `source` and return every step. A problem in the code comes back as `error`, never as a throw. */
-function trace(source, { maxSteps = 2000, ts = false, runtime = 'browser', os = null } = {}) {
+function trace(source, { maxSteps = 2000, ts = false, runtime = 'browser', os = null, arch = null } = {}) {
   if (os !== null && !(os in OSES && os !== 'generic')) throw new TypeError(`os must be 'linux', 'mac' or 'windows', not ${JSON.stringify(os)}`);
-  const m = new Machine(maxSteps, runtime, os);
+  if (arch !== null && !(arch in ARCHES)) throw new TypeError(`arch must be 'x64' or 'arm64', not ${JSON.stringify(arch)}`);
+  const m = new Machine(maxSteps, runtime, os, arch);
   try {
     const parser = new Parser(source, 1, ts), program = parser.program();
-    const stages = os ? bootStages(OSES[os], m.node, ts) : [];
+    const stages = os ? bootStages(OSES[os], m.node, ts, m.arch) : [];
     const labels = stages.map(([label]) => label), boot = at => ({ os: OSES[os].name, poller: OSES[os].poller, stages: labels, at });
     stages.forEach(([, note], at) => {
       if (!note) return;
