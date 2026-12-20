@@ -1,0 +1,19 @@
+{
+  "name": "JSCEP: JavaScript Code Execution Process",
+  "short_name": "JSCEP",
+  "description": "A zoomable map of how JavaScript runs, plus a Dry Run Lab that animates your own code step by step.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#001a33",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Dry Run Lab", "url": "lab.html" }
+  ]
+}

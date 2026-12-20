@@ -1,0 +1,262 @@
+/* Dry Run Lab UI: traces the editor's code with JSCEPDryRun and animates each recorded step. */
+(() => {
+'use strict';
+const { trace } = window.JSCEPDryRun;
+const $ = id => document.getElementById(id);
+const el = Object.fromEntries(['code', 'gutter', 'hl', 'note', 'count', 'scrub', 'stack', 'memory', 'webapis', 'micro', 'tasks',
+  'console', 'loop', 'loop-text', 'error', 'play', 'speed', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
+const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code';
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+
+const SAMPLES = [
+  { name: 'JSCEP diagram example', code: `let val1 = 10;
+let val2 = 5;
+
+function addNum(num1, num2) {
+  let total = num1 + num2;
+  return total;
+}
+
+let result1 = addNum(val1, val2);
+let result2 = addNum(10, 2);
+
+console.log(result1);
+console.log(result2);` },
+  { name: 'Event loop: who prints first?', code: `console.log('1: sync start');
+
+setTimeout(() => {
+  console.log('5: timeout (task queue)');
+}, 0);
+
+Promise.resolve().then(() => {
+  console.log('3: promise (microtask)');
+});
+
+queueMicrotask(() => console.log('4: queueMicrotask'));
+
+console.log('2: sync end');` },
+  { name: 'var vs let in a loop', code: `for (var i = 0; i < 3; i++) {
+  setTimeout(() => console.log('var i =', i), 0);
+}
+
+for (let j = 0; j < 3; j++) {
+  setTimeout(() => console.log('let j =', j), 0);
+}` },
+  { name: 'Closure counter', code: `function makeCounter() {
+  let count = 0;
+  return function increment() {
+    count++;
+    return count;
+  };
+}
+
+const counter = makeCounter();
+counter();
+counter();
+console.log('count is', counter());` },
+  { name: 'Promise + timer', code: `function wait(ms, value) {
+  return new Promise(resolve => {
+    setTimeout(() => resolve(value), ms);
+  });
+}
+
+wait(100, 21)
+  .then(n => n * 2)
+  .then(n => console.log(\`answer: \${n}\`));
+
+console.log('waiting...');` },
+  { name: 'Hoisting and the TDZ', code: `console.log(typeof greet);
+console.log(hoisted);
+
+var hoisted = 'now set';
+
+function greet() {
+  return 'hi';
+}
+
+console.log(later);
+let later = 'never reached';` },
+];
+
+let steps = [], at = 0, playing = 0, typing = 0;
+
+// Small DOM builder: text always goes in through textContent, never as markup.
+function h(tag, cls, ...kids) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  for (const k of kids) n.append(k);
+  return n;
+}
+
+// ---- editor
+function gutter() {
+  const n = el.code.value.split('\n').length;
+  el.gutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n');
+}
+function placeHighlight(line, isError) {
+  el.hl.hidden = !line;
+  el.hl.classList.toggle('err', !!isError);
+  if (!line) return;
+  const top = PAD + (line - 1) * LINE_H;
+  const { scrollTop, clientHeight } = el.code;
+  if (top < scrollTop || top + LINE_H > scrollTop + clientHeight) el.code.scrollTop = top - clientHeight / 3;
+  el.hl.style.top = `${top - el.code.scrollTop}px`;
+}
+el.code.addEventListener('scroll', () => {
+  el.gutter.scrollTop = el.code.scrollTop;
+  const s = steps[at]; if (s) placeHighlight(s.line, s.phase === 'error');
+});
+el.code.addEventListener('input', () => {
+  gutter();
+  localStorage.setItem(STORE, el.code.value);
+  syncSampleName();
+  clearTimeout(typing);
+  typing = setTimeout(retrace, 400);
+});
+el.code.addEventListener('keydown', e => { // Tab indents instead of leaving the editor
+  if (e.key !== 'Tab' || e.shiftKey) return;
+  e.preventDefault();
+  el.code.setRangeText('  ', el.code.selectionStart, el.code.selectionEnd, 'end');
+  el.code.dispatchEvent(new Event('input'));
+});
+
+// ---- samples
+SAMPLES.forEach((s, i) => el.sample.add(new Option(s.name, i)));
+el.sample.add(new Option('Your code', 'own'));
+function syncSampleName() {
+  const i = SAMPLES.findIndex(s => s.code === el.code.value);
+  el.sample.value = i < 0 ? 'own' : String(i);
+}
+el.sample.addEventListener('change', () => {
+  if (el.sample.value === 'own') return;
+  el.code.value = SAMPLES[+el.sample.value].code;
+  localStorage.setItem(STORE, el.code.value);
+  gutter(); retrace();
+});
+
+// ---- tracing and rendering
+function retrace() {
+  stop();
+  let r;
+  try { r = trace(el.code.value); } catch (e) { r = { steps: [], error: { message: `Internal error in the dry run: ${e.message}`, line: 0 } }; }
+  steps = r.steps;
+  el.error.hidden = !r.error;
+  if (r.error) el.error.textContent = r.error.line ? `Line ${r.error.line}: ${r.error.message}` : r.error.message;
+  el.scrub.max = Math.max(steps.length - 1, 0);
+  show(0);
+}
+
+// Keyed list: items that stay keep their node, new ones animate in, removed ones animate out.
+// `sig` says when an item's content changed; `fill` builds its children.
+function renderList(box, items, keyOf, sig, fill) {
+  const live = new Map([...box.children].filter(n => !n.classList.contains('leave')).map(n => [n.dataset.key, n]));
+  let prev = null;
+  for (const it of items) {
+    const key = keyOf(it), s = sig(it);
+    let node = live.get(key);
+    if (node) live.delete(key);
+    else {
+      node = h('li', 'item enter');
+      node.dataset.key = key;
+      node.addEventListener('animationend', () => node.classList.remove('enter'), { once: true });
+    }
+    if (node.dataset.sig !== s) { node.replaceChildren(...fill(it)); node.dataset.sig = s; }
+    const ref = prev ? prev.nextSibling : box.firstChild;
+    if (node !== ref) box.insertBefore(node, ref);
+    prev = node;
+  }
+  for (const node of live.values()) {
+    if (reduced.matches) { node.remove(); continue; }
+    node.classList.add('leave');
+    const gone = () => node.remove();
+    node.addEventListener('animationend', gone, { once: true });
+    setTimeout(gone, 450); // in case the animation never runs (hidden tab)
+  }
+  box.classList.toggle('is-empty', items.length === 0);
+}
+const textList = (box, items, keyOf, text) => renderList(box, items, keyOf, text, it => [text(it)]);
+
+const LOOP_TEXT = {
+  sync: 'Running synchronous code. The event loop waits until the call stack is empty.',
+  micro: 'Microtask checkpoint: every microtask runs before the next task.',
+  timer: 'A timer finished: its callback joins the Task Queue.',
+  task: 'The event loop picked the next task from the Task Queue.',
+  idle: 'Call stack is empty: the event loop checks the queues.',
+  done: 'Idle: nothing left to run.',
+  error: 'Stopped by an error.',
+};
+
+function memoryRows(f, changed) {
+  const rows = [h('div', 'frame', f.name)];
+  f.scopes.forEach((sc, n) => {
+    if (n) rows.push(h('div', 'scope', `${sc.label} scope`));
+    for (const v of sc.vars) {
+      rows.push(h('div', `var${v.tdz ? ' tdz' : ''}${changed.includes(v.name) ? ' changed' : ''}`, h('b', '', v.name), h('i', '', v.kind), h('span', '', v.value)));
+    }
+  });
+  return rows;
+}
+
+function show(i) {
+  if (!steps.length) { el.count.textContent = 'Step 0 / 0'; return; }
+  at = Math.max(0, Math.min(i, steps.length - 1));
+  const s = steps[at], top = s.stack[s.stack.length - 1];
+  el.count.textContent = `Step ${at + 1} / ${steps.length}`;
+  el.scrub.value = at;
+  el.note.textContent = s.note;
+  el.note.className = `note ${s.loop === 'micro' ? 'micro' : s.loop === 'task' || s.loop === 'timer' ? 'task' : s.phase}`;
+  placeHighlight(s.line, s.phase === 'error');
+
+  textList(el.stack, s.stack, f => f.key, f => f.name);
+  for (const li of el.stack.children) li.classList.toggle('native', !s.stack.find(f => f.key === li.dataset.key)?.scopes.length);
+
+  const frames = s.stack.filter(f => f.scopes.length).reverse();
+  const changedFor = f => (f === top ? s.changed : []);
+  renderList(el.memory, frames, f => f.key, f => JSON.stringify([f.scopes, changedFor(f)]), f => memoryRows(f, changedFor(f)));
+
+  textList(el.webapis, s.webapis, t => t.key, t => `\u23F1 ${t.label}`);
+  textList(el.micro, s.micro, t => t.key, t => t.label);
+  textList(el.tasks, s.tasks, t => t.key, t => t.label);
+  textList(el.console, s.console.map((text, n) => ({ text, n })), c => `c${c.n}`, c => c.text);
+
+  const mode = s.phase === 'error' || s.phase === 'done' ? s.phase : s.loop || (s.phase === 'sync' ? 'sync' : 'idle');
+  el['loop-text'].textContent = LOOP_TEXT[mode];
+  el.loop.classList.toggle('on', ['micro', 'task', 'timer'].includes(mode));
+  el.loop.classList.toggle('micro', mode === 'micro');
+
+  el.first.disabled = el.prev.disabled = at === 0;
+  el.next.disabled = el.last.disabled = at === steps.length - 1;
+}
+
+// ---- playback
+const delay = () => 1300 / Number(el.speed.value);
+function setPlayButton(on) { el.play.textContent = on ? '\u275A\u275A' : '\u25B6'; el.play.setAttribute('aria-label', on ? 'Pause' : 'Play'); }
+function stop() { clearTimeout(playing); playing = 0; setPlayButton(false); }
+function tick() {
+  if (at >= steps.length - 1) return stop();
+  show(at + 1);
+  playing = setTimeout(tick, delay());
+}
+function play() {
+  if (playing) return stop();
+  if (at >= steps.length - 1) show(0);
+  setPlayButton(true);
+  playing = setTimeout(tick, Math.min(delay(), 500));
+}
+el.play.onclick = play;
+el.first.onclick = () => { stop(); show(0); };
+el.prev.onclick = () => { stop(); show(at - 1); };
+el.next.onclick = () => { stop(); show(at + 1); };
+el.last.onclick = () => { stop(); show(steps.length - 1); };
+el.scrub.oninput = () => { stop(); show(+el.scrub.value); };
+addEventListener('keydown', e => {
+  if (e.target === el.code || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  const act = { ArrowRight: el.next.onclick, ArrowLeft: el.prev.onclick, Home: el.first.onclick, End: el.last.onclick, ' ': play }[e.key];
+  if (act) { e.preventDefault(); act(); }
+});
+
+// ---- start: a #sample=N link wins, then the last code, then the diagram example
+const fromHash = location.hash.match(/sample=(\d+)/);
+el.code.value = fromHash && SAMPLES[+fromHash[1]] ? SAMPLES[+fromHash[1]].code : localStorage.getItem(STORE) || SAMPLES[0].code;
+gutter(); syncSampleName(); retrace();
+})();

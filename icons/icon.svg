@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#001a33"/>
+  <path d="M120 360a150 150 0 1 1 272 0" fill="none" stroke="#009999" stroke-width="26" stroke-linecap="round"/>
+  <path d="M392 360l-44-12 38-34z" fill="#009999"/>
+  <text x="256" y="318" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="150" fill="#ffb300">JS</text>
+  <rect x="176" y="372" width="160" height="22" rx="11" fill="#7f00ff"/>
+  <rect x="196" y="404" width="120" height="22" rx="11" fill="#7f00ff" opacity=".7"/>
+</svg>

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JSCEP Dry Run Lab: watch JavaScript execute step by step</title>
+<meta name="description" content="Write JavaScript and watch it run step by step: call stack, execution contexts, memory, TDZ, Web APIs, microtask and task queues, and the event loop.">
+<meta name="theme-color" content="#001a33">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/lab.css">
+</head>
+<body>
+<header class="top">
+  <a class="btn ghost" href="index.html" aria-label="Back to the JSCEP map">&#8249; Map</a>
+  <h1>JSCEP <span>Dry Run Lab</span></h1>
+  <label class="pick"><span class="sr">Example program</span><select id="sample"></select></label>
+  <button id="install" class="btn" hidden>Install app</button>
+</header>
+
+<main class="lab">
+  <section class="pane code-pane" aria-labelledby="code-h">
+    <h2 id="code-h">Code <small>edit it, the run updates by itself</small></h2>
+    <div class="editor">
+      <pre id="gutter" class="gutter" aria-hidden="true"></pre>
+      <div class="code-wrap">
+        <div id="hl" class="hl" aria-hidden="true"></div>
+        <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="JavaScript code to dry run"></textarea>
+      </div>
+    </div>
+    <p id="error" class="error" role="alert" hidden></p>
+    <div class="controls" role="group" aria-label="Step controls">
+      <button id="first" class="btn icon" aria-label="First step">&#171;</button>
+      <button id="prev" class="btn icon" aria-label="Previous step">&#8249;</button>
+      <button id="play" class="btn icon play" aria-label="Play">&#9654;</button>
+      <button id="next" class="btn icon" aria-label="Next step">&#8250;</button>
+      <button id="last" class="btn icon" aria-label="Last step">&#187;</button>
+      <label class="speed">Speed <input id="speed" type="range" min="0.5" max="3" step="0.5" value="1"></label>
+    </div>
+    <div class="timeline">
+      <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Jump to step">
+      <output id="count">Step 0 / 0</output>
+    </div>
+    <p id="note" class="note" aria-live="polite"></p>
+  </section>
+
+  <section class="pane" aria-labelledby="stack-h">
+    <h2 id="stack-h" class="c-stack">Call Stack <small>top runs now</small></h2>
+    <ol id="stack" class="list stack" data-empty-text="empty"></ol>
+    <h2 class="c-mem">Memory <small>execution contexts</small></h2>
+    <ol id="memory" class="list memory" data-empty-text="nothing in memory"></ol>
+  </section>
+
+  <section class="pane" aria-labelledby="loop-h">
+    <h2 id="loop-h" class="c-loop">Event Loop</h2>
+    <div class="loop">
+      <svg id="loop" class="ring" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="18"/><path d="M24 6a18 18 0 0 1 17.6 14.2l3.4-1.6-2.2 8.4-7.2-4.8 3.6-.6A14 14 0 0 0 24 10z"/></svg>
+      <p id="loop-text"></p>
+    </div>
+    <h2 class="c-web">Web APIs <small>timers waiting</small></h2>
+    <ol id="webapis" class="list chips web" data-empty-text="no timers"></ol>
+    <h2 class="c-micro">Microtask Queue <small>promises, queueMicrotask</small></h2>
+    <ol id="micro" class="list chips micro" data-empty-text="empty"></ol>
+    <h2 class="c-task">Task Queue <small>timer callbacks</small></h2>
+    <ol id="tasks" class="list chips task" data-empty-text="empty"></ol>
+    <h2 class="c-out">Console</h2>
+    <ol id="console" class="list console" data-empty-text="nothing printed yet"></ol>
+  </section>
+</main>
+
+<script src="js/interpreter.js"></script>
+<script src="js/lab.js"></script>
+<script src="js/pwa.js"></script>
+</body>
+</html>
