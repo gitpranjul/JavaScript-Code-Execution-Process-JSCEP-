@@ -7,6 +7,8 @@ export interface TraceVar {
   tdz: boolean;
   /** Display text, e.g. `10`, `"hi"`, `[1, 2]`, `ƒ addNum`, or `TDZ`. */
   value: string;
+  /** Heap id (`#3`) when the value is an object, array, function or promise. */
+  ref?: string;
 }
 
 export interface TraceScope {
@@ -53,6 +55,41 @@ export interface TraceStep {
   webapis: TraceTimer[];
   micro: TraceQueueItem[];
   tasks: TraceQueueItem[];
+  /** Live and garbage objects, in the order they were first reached. */
+  heap: HeapObject[];
+  /** Every hidden class made so far (a transition tree rooted at C0). */
+  shapes: HiddenClass[];
+  /** Set on the two steps of a garbage collection. */
+  gc: TraceGc | null;
+}
+
+/** An object in the heap model. Plain objects carry their hidden class. */
+export interface HeapObject {
+  id: string;
+  kind: 'object' | 'array' | 'function' | 'promise';
+  /** e.g. `{x: 1, y: 2}`, `ƒ increment (closure keeps count = 2)`. */
+  label: string;
+  /** Hidden class id such as `C2`, for plain objects; null otherwise. */
+  shape: string | null;
+  /** Heap ids this object points to (for a function: what its closure keeps). */
+  refs: string[];
+  /** Survived two collections = old generation. */
+  gen: 'young' | 'old';
+  /** Unreachable at the last safe point; the next collection frees it. */
+  garbage: boolean;
+}
+
+/** A hidden class: the properties added so far, and the class it came from. */
+export interface HiddenClass {
+  id: string;
+  props: string[];
+  parent: string | null;
+}
+
+export interface TraceGc {
+  phase: 'mark' | 'sweep';
+  /** The garbage objects this collection frees. */
+  ids: string[];
 }
 
 export interface TraceError {

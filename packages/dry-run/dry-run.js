@@ -372,6 +372,14 @@ class Env { constructor(parent, label) { this.parent = parent; this.label = labe
 const isObj = v => v !== null && typeof v === 'object';
 const isFn = v => v instanceof Fn || v instanceof Builtin;
 const fnLabel = f => (isFn(f) ? f.name : 'callback');
+const isPlain = v => isObj(v) && !Array.isArray(v) && Object.getPrototypeOf(v) === null;
+// What the Heap view shows: objects, arrays, functions and promises (scopes and natives are traversed, not shown).
+const isHeap = v => Array.isArray(v) || v instanceof Fn || v instanceof Prom || isPlain(v);
+const heapKind = v => (Array.isArray(v) ? 'array' : v instanceof Fn ? 'function' : v instanceof Prom ? 'promise' : 'object');
+
+// Teaching model of V8's garbage collector, not its real heuristics: a collection runs at a safe point
+// once this many objects are garbage, and an object that survives this many collections moves to the old generation.
+const GC_GARBAGE_LIMIT = 3, SURVIVALS_TO_OLD = 2;
 
 // Hoisting: the var names a body declares, without looking inside nested functions.
 function varNames(stmts, out = []) {
@@ -393,6 +401,10 @@ class Machine {
     this.max = maxSteps; this.steps = []; this.out = []; this.stack = [];
     this.timers = []; this.tasks = []; this.micro = [];
     this.clock = 0; this.seq = 0; this.calls = new Map(); this.phase = 'sync'; this.line = 0;
+    // heap model: ids are given when an object is first reachable at a snapshot
+    this.ids = new WeakMap(); this.heap = new Map(); this.garbage = new Set(); this.survived = new Map(); this.heapSeq = 0;
+    this.shapes = new Map([['', { id: 'C0', props: [], parent: null }]]);
+    this.pins = []; this.heapNotes = []; this.globalEnv = null; this.collecting = false;
     const b = (name, impl) => new Builtin(name, impl);
     const ns = obj => Object.assign(Object.create(null), obj);
     this.globals = ns({
@@ -409,7 +421,7 @@ class Machine {
       })),
       queueMicrotask: b('queueMicrotask', ([fn], line) => this.native('queueMicrotask', line, () => {
         this.need(fn, 'queueMicrotask', line);
-        this.queueJob(fnLabel(fn), () => this.callFunction(fn, [], fn.node ? fn.node.line : line, fnLabel(fn)));
+        this.queueJob(fnLabel(fn), () => this.callFunction(fn, [], fn.node ? fn.node.line : line, fnLabel(fn)), [fn]);
         return [undefined, `queueMicrotask puts "${fnLabel(fn)}" in the Microtask Queue`];
       })),
       Promise: ns({
@@ -437,21 +449,120 @@ class Machine {
 
   snap(line, note, extra = {}) {
     if (this.steps.length >= this.max) throw new DryRunError(`Stopped after ${this.max} steps. Is there an endless loop?`, line);
+    this.discover();
+    const notes = this.heapNotes.splice(0);
+    const ref = v => (isHeap(v) && this.ids.has(v) ? { ref: this.ids.get(v) } : {});
     this.steps.push({
-      line, note, phase: this.phase, clock: this.clock, loop: extra.loop || null, changed: extra.changed || [],
+      line, note: notes.length ? `${note} \u00B7 ${notes.join(' \u00B7 ')}` : note,
+      phase: this.phase, clock: this.clock, loop: extra.loop || null, gc: extra.gc || null, changed: extra.changed || [],
       stack: this.stack.map(f => ({ key: f.key, name: f.name, scopes: f.envs.map(e => ({
         label: e.label,
-        vars: [...e.vars].map(([name, r]) => ({ name, kind: r.kind, tdz: r.value === TDZ, value: r.value === TDZ ? 'TDZ' : this.fmt(r.value) })),
+        vars: [...e.vars].map(([name, r]) => ({ name, kind: r.kind, tdz: r.value === TDZ, value: r.value === TDZ ? 'TDZ' : this.fmt(r.value), ...ref(r.value) })),
       })) })),
       console: this.out.slice(),
       webapis: this.timers.map(t => ({ key: t.key, label: t.label, due: t.due })),
       micro: this.micro.map(j => ({ key: j.key, label: j.label })),
       tasks: this.tasks.map(t => ({ key: t.key, label: t.label })),
+      heap: [...this.heap].map(([id, v]) => ({
+        id, kind: heapKind(v), label: this.heapLabel(v), shape: isPlain(v) ? this.shapeOf(Object.keys(v)) : null,
+        refs: this.heapRefs(v), gen: (this.survived.get(id) || 0) >= SURVIVALS_TO_OLD ? 'old' : 'young', garbage: this.garbage.has(id),
+      })),
+      shapes: [...this.shapes.values()].map(c => ({ id: c.id, props: c.props.slice(), parent: c.parent })),
     });
   }
 
-  pushFrame(name, env) {
-    const f = { key: `f${++this.seq}`, name, envs: env ? [env] : [] };
+  // ---- heap, hidden classes and garbage collection (a teaching model of V8)
+  edges(v) {
+    if (Array.isArray(v)) return v;
+    if (v instanceof Env) return [...[...v.vars.values()].map(r => r.value), v.parent];
+    if (v instanceof Fn) return [v.env];
+    if (v instanceof Builtin) return v.refs || [];
+    if (v instanceof Prom) return [v.value, ...v.reactions.flatMap(r => [r.onF, r.onR, r.child])];
+    if (isPlain(v)) return Object.values(v);
+    return [];
+  }
+
+  // Roots: the global scope, every frame on the call stack, and whatever the queues still hold.
+  reachable() {
+    const seen = new Set();
+    const todo = [this.globalEnv, ...this.stack.flatMap(f => [...f.envs, f.fn]), ...this.timers.flatMap(t => [t.fn, ...t.args]),
+      ...this.tasks.flatMap(t => [t.fn, ...t.args]), ...this.micro.flatMap(j => j.refs), ...this.pins];
+    while (todo.length) {
+      const v = todo.pop();
+      if (!isObj(v) || seen.has(v)) continue;
+      seen.add(v);
+      todo.push(...this.edges(v));
+    }
+    return seen;
+  }
+
+  discover() {
+    for (const v of this.reachable()) {
+      if (!isHeap(v) || this.ids.has(v)) continue;
+      const id = `#${++this.heapSeq}`;
+      this.ids.set(v, id); this.heap.set(id, v);
+      if (Array.isArray(v)) this.heapNotes.push(`New in the heap: ${id} array`);
+      else if (isPlain(v)) {
+        const shape = this.shapeOf(Object.keys(v));
+        const twin = [...this.heap].find(([o, w]) => o !== id && isPlain(w) && !this.garbage.has(o) && this.shapeOf(Object.keys(w)) === shape);
+        this.heapNotes.push(`New in the heap: ${id} object with hidden class ${shape}${twin ? `, shared with ${twin[0]} (same properties, same order)` : ''}`);
+      }
+    }
+  }
+
+  // Hidden class of an object = its chain of property additions: C0 {} -> C1 {x} -> C2 {x, y}.
+  shapeOf(keys) {
+    let shape = this.shapes.get('');
+    for (let i = 1; i <= keys.length; i++) {
+      const k = keys.slice(0, i).join('\u0000');
+      if (!this.shapes.has(k)) this.shapes.set(k, { id: `C${this.shapes.size}`, props: keys.slice(0, i), parent: shape.id });
+      shape = this.shapes.get(k);
+    }
+    return shape.id;
+  }
+
+  closureVars(f) {
+    const out = [];
+    for (let e = f.env; e && e !== this.globalEnv; e = e.parent) for (const [name, r] of e.vars) out.push([name, r.value]);
+    return out;
+  }
+
+  heapLabel(v) {
+    if (!(v instanceof Fn)) return this.fmt(v);
+    const kept = this.closureVars(v).map(([n, x]) => `${n} = ${x === TDZ ? 'TDZ' : this.fmt(x, 2)}`);
+    return `\u0192 ${v.name}${kept.length ? ` (closure keeps ${kept.join(', ')})` : ''}`;
+  }
+
+  heapRefs(v) {
+    const vals = v instanceof Fn ? this.closureVars(v).map(([, x]) => x) : v instanceof Prom ? this.edges(v) : isHeap(v) ? this.edges(v) : [];
+    return [...new Set(vals.filter(x => isHeap(x) && this.ids.has(x) && this.heap.has(this.ids.get(x))).map(x => this.ids.get(x)))];
+  }
+
+  // Safe point: no half-done expression holds a value, so whatever is unreachable now is really garbage.
+  safePoint(why) {
+    if (this.collecting) return;
+    const live = this.reachable();
+    for (const [id, v] of this.heap) if (!live.has(v)) this.garbage.add(id);
+    if (this.garbage.size >= GC_GARBAGE_LIMIT || (why && this.garbage.size)) this.collect(why || `${this.garbage.size} objects are garbage and the young generation is filling up`);
+  }
+
+  collect(why) {
+    this.collecting = true;
+    const ids = [...this.garbage];
+    this.snap(this.line, `Garbage collector, mark phase: ${why}. V8 pauses JavaScript and marks every object reachable from the roots (global scope, call stack, queues). ${ids.join(', ')} cannot be reached: they are garbage.`, { gc: { phase: 'mark', ids } });
+    for (const id of ids) { this.heap.delete(id); this.garbage.delete(id); this.survived.delete(id); }
+    const promoted = [];
+    for (const id of this.heap.keys()) {
+      const n = (this.survived.get(id) || 0) + 1;
+      this.survived.set(id, n);
+      if (n === SURVIVALS_TO_OLD) promoted.push(id);
+    }
+    this.snap(this.line, `Garbage collector, sweep phase: the memory of ${ids.join(', ')} is freed.${promoted.length ? ` ${promoted.join(', ')} survived ${SURVIVALS_TO_OLD} collections, so they move to the old generation.` : ''}`, { gc: { phase: 'sweep', ids } });
+    this.collecting = false;
+  }
+
+  pushFrame(name, env, fn = null) {
+    const f = { key: `f${++this.seq}`, name, envs: env ? [env] : [], fn };
     this.stack.push(f); return f;
   }
   get frame() { return this.stack[this.stack.length - 1]; }
@@ -510,7 +621,11 @@ class Machine {
 
   // ---- statements; a returned object is a completion signal (return, break, continue)
   runBody(stmts, env) {
-    for (const s of stmts) { const r = this.runStmt(s, env); if (r) return r; }
+    for (const s of stmts) {
+      const r = this.runStmt(s, env);
+      if (r) return r;
+      if (this.stack.filter(f => f.envs.length).length === 1) this.safePoint(); // only between outermost statements
+    }
     return null;
   }
 
@@ -565,6 +680,8 @@ class Machine {
       case 'ForOf': {
         const list = this.evaluate(node.iter, env);
         if (!Array.isArray(list) && typeof list !== 'string') throw new DryRunError('for...of needs an array or a string', node.line);
+        this.pins.push(list);
+        try {
         for (const item of list) {
           const r = this.inBlock(env, 'Loop', block => {
             this.initVar(block, node.name, node.kind, item);
@@ -574,6 +691,7 @@ class Machine {
           if (r && r.type === 'break') break;
           if (r && r.type === 'return') return r;
         }
+        } finally { this.pins.pop(); }
         return null;
       }
       case 'Expr': {
@@ -715,10 +833,10 @@ class Machine {
         const [executor] = node.args.map(a => this.evaluate(a, env));
         this.need(executor, 'new Promise', node.line);
         const p = new Prom();
-        const settler = (name, state, verb) => new Builtin(name, ([v], line) => this.native(name, line, () => {
+        const settler = (name, state, verb) => Object.assign(new Builtin(name, ([v], line) => this.native(name, line, () => {
           this.settle(p, state, v);
           return [undefined, `${name}(${this.fmt(v)}) ${verb} the promise; its ${state === 'fulfilled' ? '.then' : '.catch'} callbacks move to the Microtask Queue`];
-        }));
+        })), { refs: [p] });
         this.callFunction(executor, [settler('resolve', 'fulfilled', 'fulfills'), settler('reject', 'rejected', 'rejects')], node.line, 'Promise executor');
         return p;
       }
@@ -730,7 +848,13 @@ class Machine {
     if (target.type === 'Id') return this.assignVar(env, target.name, value, target.line);
     const obj = this.evaluate(target.obj, env);
     const key = target.computed ? this.evaluate(target.prop, env) : target.prop.value;
-    if (Array.isArray(obj) || (isObj(obj) && !(obj instanceof Prom))) { obj[key] = value; return; }
+    if (isPlain(obj) && !Object.prototype.hasOwnProperty.call(obj, key)) {
+      const before = this.shapeOf(Object.keys(obj));
+      obj[key] = value;
+      this.heapNotes.push(`${this.ids.get(obj) || 'The object'} gets a new property "${key}": its hidden class changes ${before} \u2192 ${this.shapeOf(Object.keys(obj))}`);
+      return;
+    }
+    if (Array.isArray(obj) || isPlain(obj)) { obj[key] = value; return; }
     throw new DryRunError(`Cannot set property '${key}' of ${this.fmt(obj)}`, target.line);
   }
 
@@ -783,7 +907,7 @@ class Machine {
     const env = new Env(fn.env, `${fn.name}()`);
     fn.node.params.forEach((p, i) => this.declare(env, p, 'param', args[i]));
     this.hoist(fn.node.body.body, env, env);
-    const frame = this.pushFrame(`${fn.name} #${n}`, env);
+    const frame = this.pushFrame(`${fn.name} #${n}`, env, fn);
     const params = fn.node.params.map((p, i) => `${p} = ${this.fmt(args[i])}`).join(', ');
     this.snap(line, `${label || fn.name} runs: a new Function Execution Context "${frame.name}" is pushed${params ? `. Parameters: ${params}` : ''}`, { changed: fn.node.params });
     const r = this.runBody(fn.node.body.body, env);
@@ -794,7 +918,7 @@ class Machine {
   }
 
   // ---- promises and the event loop
-  queueJob(label, job) { const id = ++this.seq; this.micro.push({ key: `m${id}`, label, job }); }
+  queueJob(label, job, refs) { const id = ++this.seq; this.micro.push({ key: `m${id}`, label, job, refs }); }
 
   settle(p, state, value) {
     if (p.state !== 'pending') return p;
@@ -815,7 +939,7 @@ class Machine {
         const result = this.callFunction(handler, [p.value], handler.node ? handler.node.line : this.line, r.label);
         this.settle(r.child, 'fulfilled', result);
       } else this.settle(r.child, p.state, p.value);
-    });
+    }, [handler, p, r.child]);
   }
 
   then(p, onF, onR) {
@@ -832,8 +956,10 @@ class Machine {
     while (this.micro.length) {
       const m = this.micro.shift();
       this.phase = 'micro';
+      this.pins.push(...m.refs);
       this.snap(this.line, `Event loop: the call stack is empty, so microtask "${m.label}" runs. Microtasks always run before the next task.`, { loop: 'micro' });
-      m.job();
+      try { m.job(); } finally { this.pins.length -= m.refs.length; }
+      this.safePoint();
     }
   }
 
@@ -854,13 +980,16 @@ class Machine {
       this.phase = 'task';
       const line = task.fn.node ? task.fn.node.line : 0;
       this.snap(line, `Event loop: the stack is empty and no microtasks wait, so it takes "${fnLabel(task.fn)}" from the Task Queue`, { loop: 'task' });
-      this.callFunction(task.fn, task.args, line, `Timer callback ${fnLabel(task.fn)}`);
+      this.pins.push(task.fn, ...task.args);
+      try { this.callFunction(task.fn, task.args, line, `Timer callback ${fnLabel(task.fn)}`); } finally { this.pins.length -= 1 + task.args.length; }
+      this.safePoint();
       this.drainMicro();
     }
   }
 
   start(program) {
     const g = new Env(null, 'Global');
+    this.globalEnv = g; // the global scope stays a GC root even after the GEC is popped
     this.hoist(program.body, g, g);
     this.pushFrame('Global (GEC)', g);
     this.snap(0, 'Creation phase: the Global Execution Context (GEC) is pushed. Functions are hoisted whole, var starts as undefined, let/const wait in the TDZ.');
@@ -868,6 +997,7 @@ class Machine {
     this.stack.pop();
     this.snap(0, 'All synchronous code has run, so the GEC is popped. Now the event loop takes over.', { loop: 'idle' });
     this.eventLoop();
+    this.safePoint('the program is idle, so V8 uses the idle time to collect garbage');
     this.phase = 'done';
     this.snap(0, 'Done: the call stack, Microtask Queue, Task Queue and Web APIs are all empty.');
   }

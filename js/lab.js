@@ -4,7 +4,7 @@
 const { trace } = window.JSCEPDryRun;
 const $ = id => document.getElementById(id);
 const el = Object.fromEntries(['code', 'gutter', 'hl', 'note', 'count', 'scrub', 'stack', 'webapis', 'micro', 'tasks',
-  'console', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
+  'console', 'heap', 'shapes', 'gc-banner', 'loop', 'loop-text', 'error', 'play', 'speed', 'speed-out', 'dbg-status', 'd-resume', 'd-over', 'd-into', 'd-out', 'd-clear', 'sample', 'first', 'prev', 'next', 'last'].map(id => [id, $(id)]));
 const LINE_H = 22, PAD = 10, STORE = 'jscep-lab-code';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -65,6 +65,25 @@ wait(100, 21)
   .then(n => console.log(\`answer: \${n}\`));
 
 console.log('waiting...');` },
+  { name: 'Heap, hidden classes and GC', code: `function makePoint(x, y) {
+  const p = { x: x, y: y };
+  return p;
+}
+
+const a = makePoint(1, 2);
+const b = makePoint(3, 4);   // same hidden class as a
+const c = { y: 5, x: 6 };    // other order: other hidden class
+a.z = 7;                     // new property: a changes class
+
+function temp() {
+  const list = [1, 2, 3];
+  const box = { list: list };
+  return box.list.length;
+}
+
+temp();
+temp();                      // leaves garbage behind: GC runs
+console.log(a.x + b.x);` },
   { name: 'Hoisting and the TDZ', code: `console.log(typeof greet);
 console.log(hoisted);
 
@@ -209,12 +228,39 @@ const LOOP_TEXT = {
   error: 'Stopped by an error.',
 };
 
+// A heap id; pointing at it lights up the object in the Heap panel.
+function refChip(id) {
+  const c = h('span', 'ref', id);
+  c.dataset.ref = id;
+  return c;
+}
+document.addEventListener('pointerover', e => {
+  const id = e.target.closest?.('[data-ref]')?.dataset.ref;
+  for (const li of el.heap.children) li.classList.toggle('hot', li.dataset.key === id);
+});
+
+function heapCard(o) {
+  const tags = [h('span', 'hid', o.id), h('span', 'tag', o.kind)];
+  if (o.shape) tags.push(h('span', 'tag shape', `hidden class ${o.shape}`));
+  tags.push(h('span', `tag gen-${o.gen}`, `${o.gen} gen`));
+  const kids = [h('div', 'heap-tags', ...tags), h('div', 'heap-label', o.label)];
+  if (o.refs.length) kids.push(h('div', 'heap-refs', 'points to ', ...o.refs.flatMap((r, i) => (i ? [', ', refChip(r)] : [refChip(r)]))));
+  if (o.garbage) kids.push(h('div', 'heap-garbage', 'unreachable: garbage, waiting for the GC'));
+  return kids;
+}
+
+const GC_BANNER = {
+  mark: 'GC mark phase: everything reachable from the roots is marked; the red objects are garbage',
+  sweep: 'GC sweep phase: garbage memory is freed',
+};
+
 // One variable in the diagram's notation: `let val1--> uninitialized;`, `addNum(){}--> definition (stored in Heap);`
 function varLine(v, changed) {
   const cls = `var${v.tdz ? ' tdz' : ''}${changed.includes(v.name) ? ' changed' : ''}`;
   if (v.kind === 'function') return h('div', cls, h('b', '', `${v.name}(){}`), '--> ', h('span', '', 'definition (stored in Heap)'), ';');
   const kind = v.kind === 'param' ? '' : `${v.kind} `;
-  return h('div', cls, h('i', '', kind), h('b', '', v.name), '--> ', h('span', '', v.tdz ? 'uninitialized' : v.value), ';');
+  const value = v.ref ? [refChip(v.ref), ' ', h('span', '', v.value)] : [h('span', '', v.tdz ? 'uninitialized' : v.value)];
+  return h('div', cls, h('i', '', kind), h('b', '', v.name), '--> ', ...value, ';');
 }
 
 // A context drawn like the JSCEP map's Call-Stack section. Stage 1 = the step it was pushed (creation), 2 = after.
@@ -250,6 +296,17 @@ function show(i) {
   const changedFor = f => (f === top ? s.changed : []);
   renderList(el.stack, s.stack, f => f.key, f => JSON.stringify([stageOf(f), f.scopes, changedFor(f)]), f => contextCard(f, stageOf(f), changedFor(f)));
   for (const li of el.stack.children) li.classList.toggle('native', !s.stack.find(f => f.key === li.dataset.key)?.scopes.length);
+
+  renderList(el.heap, s.heap, o => o.id, o => JSON.stringify(o), heapCard);
+  for (const li of el.heap.children) li.classList.toggle('garbage', !!s.heap.find(o => o.id === li.dataset.key)?.garbage);
+  el['gc-banner'].hidden = !s.gc;
+  if (s.gc) { el['gc-banner'].textContent = `\u267B ${GC_BANNER[s.gc.phase]} (${s.gc.ids.join(', ')})`; el['gc-banner'].className = `gc-banner ${s.gc.phase}`; }
+  const users = id => s.heap.filter(o => o.shape === id && !o.garbage).map(o => o.id);
+  const shapes = s.shapes.filter(c => c.parent);
+  renderList(el.shapes, shapes, c => c.id, c => `${c.id}${users(c.id)}`, c => [
+    h('b', '', c.id), ` = ${c.parent} + ${c.props.at(-1)}  `, h('code', '', `{${c.props.join(', ')}}`),
+    users(c.id).length ? h('span', 'used', ` used by ${users(c.id).join(', ')}`) : '',
+  ]);
 
   textList(el.webapis, s.webapis, t => t.key, t => `\u23F1 ${t.label}`);
   textList(el.micro, s.micro, t => t.key, t => t.label);

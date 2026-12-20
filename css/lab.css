@@ -107,6 +107,31 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4
 .ctx-vars .var.tdz span { color: #ff9e80; font-style: italic; }
 .ctx-vars .scope { margin: 4px 0 2px; font: 600 10px system-ui, sans-serif; color: #99ccff; text-transform: uppercase; letter-spacing: .06em; }
 .ctx-vars .var.changed { animation: flash 2s ease; }
+/* ---- heap: objects with ids, hidden classes, GC */
+.heap-head { margin-top: 16px; }
+.heap-head h2 { color: var(--mem); }
+.gc-banner { margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: #ffe5e5; color: #8b0000; }
+.gc-banner.sweep { background: #e3f6ec; color: #0b5d2a; }
+.heap { padding: 8px; border-radius: 14px; background: #e0f4f4; border: 2px solid #00999955; }
+.heap .item { background: #fff; border: 1px solid #00999966; padding: 6px 8px; transition: box-shadow .2s, background .3s; }
+.heap .item.garbage { background: #fff0f0; border: 2px dashed #cc0000; }
+.heap .item.hot { box-shadow: 0 0 0 3px var(--amber); }
+.heap-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 3px; }
+.hid { font: 700 13px var(--mono); color: #fff; background: var(--mem); padding: 0 6px; border-radius: 6px; }
+.tag { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 6px; background: #eef3f8; color: var(--muted); }
+.tag.shape { background: #ede7f6; color: #4c0080; }
+.tag.gen-young { background: #e3f6ec; color: #0b5d2a; }
+.tag.gen-old { background: #dfe7f5; color: #001a66; }
+.heap-label { font: 13px var(--mono); word-break: break-word; }
+.heap-refs { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.heap-garbage { font-size: 12px; font-weight: 700; color: #cc0000; margin-top: 2px; }
+.ref { display: inline-block; font: 700 12px var(--mono); padding: 0 5px; border-radius: 5px; background: #00999922; color: #006666; cursor: default; }
+.ctx-vars .ref { background: #99ccff; color: #001a33; }
+.shapes-h { margin: 12px 0 6px; font-size: 13px; color: #4c0080; }
+.shapes-h small { font-weight: 500; color: var(--muted); font-size: 12px; }
+.shapes .item { font: 13px var(--mono); padding: 3px 8px; background: #f6f2fb; border-left: 3px solid #4c0080; }
+.shapes .used { color: var(--muted); font-family: system-ui, sans-serif; font-size: 12px; }
+
 @keyframes flash { from { background: #ffb30088; } }
 
 .chips { flex-direction: row; flex-wrap: wrap; }

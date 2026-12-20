@@ -46,7 +46,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/dry-run.test.js test/esm.test.mjs",
+    "test": "node --test test/dry-run.test.js test/heap.test.js test/esm.test.mjs",
     "typecheck": "tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 test/types-check.ts"
   }
 }

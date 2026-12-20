@@ -62,6 +62,23 @@ Each step:
 | `console` | every line printed so far |
 | `webapis` | pending timers `{ key, label, due }` |
 | `micro`, `tasks` | queued callbacks `{ key, label }` |
+| `heap` | objects, arrays, functions and promises: `{ id, kind, label, shape, refs, gen, garbage }` |
+| `shapes` | hidden classes made so far: `{ id, props, parent }` (C0 {} → C1 {x} → C2 {x, y}) |
+| `gc` | `null`, or `{ phase: 'mark' \| 'sweep', ids }` on the two steps of a garbage collection |
+
+Variables that hold an object carry `ref: '#3'`, its heap id.
+
+### Heap, hidden classes and GC
+
+This is a **teaching model of V8**, not its real internals:
+
+- An object gets a heap id the first time it is reachable at a step.
+- A plain object's hidden class is its chain of property additions, so `{x, y}` and `{x, y}` share one,
+  `{y, x}` gets another, and adding a property moves an object to a new class.
+- Garbage is decided at safe points (between outermost statements, and between event-loop jobs). Roots
+  are the global scope, the call stack and the queues. Once 3 objects are garbage, a collection runs as a
+  mark step and a sweep step; one more runs when the program goes idle. Objects that survive 2
+  collections move to the old generation. Real V8 decides by memory size and uses several collectors.
 
 `key` values stay the same while an item lives, so a UI can animate items entering and leaving.
 TypeScript types ship in `index.d.ts`.

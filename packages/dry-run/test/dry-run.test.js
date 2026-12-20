@@ -18,7 +18,7 @@ console.log(result1);
 console.log(result2);`);
   assert.equal(r.error, null);
   const first = r.steps[0].stack[0].scopes[0].vars;
-  assert.deepEqual(first.find(v => v.name === 'addNum'), { name: 'addNum', kind: 'function', tdz: false, value: 'ƒ addNum' });
+  assert.deepEqual(first.find(v => v.name === 'addNum'), { name: 'addNum', kind: 'function', tdz: false, value: 'ƒ addNum', ref: '#1' });
   assert.ok(first.find(v => v.name === 'val1').tdz, 'let starts in the TDZ');
   const pushed = r.steps.find(s => s.stack.some(f => f.name === 'addNum #2'));
   assert.ok(pushed, 'second call gets its own FEC');
